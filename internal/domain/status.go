@@ -224,10 +224,9 @@ func Transition(kind Kind, from, to Status) (Outcome, error) {
 // ParseResolvableStatus decodes one of the three statuses a resolution request
 // may ask for, from whatever wire the request arrived on.
 //
-// It lives here rather than beside any one caller because there are three of
-// them now — the HTTP endpoint, the agent's bulk_resolve, and the Telegram
-// callback handler — and a closed set copied three times is a closed set that
-// drifts. snoozed is deliberately absent: it is reached through the snooze path,
+// It lives here rather than beside any one caller because there are two of
+// them — the HTTP endpoint and the agent's bulk_resolve — and a closed set
+// copied twice is a closed set that drifts. snoozed is deliberately absent: it is reached through the snooze path,
 // which has a delta and a child to write, not by naming it as a target status.
 func ParseResolvableStatus(s string) (Status, bool) {
 	switch Status(s) {

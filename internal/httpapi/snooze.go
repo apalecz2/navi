@@ -163,9 +163,8 @@ func (s *Server) handleSnoozeOccurrence(w http.ResponseWriter, r *http.Request) 
 }
 
 // zones resolves which location an item's wall clocks mean, reading the device
-// zone once. The reading is schedule.LoadZones', shared with the Telegram
-// callback handler so that two snooze surfaces cannot resolve a delta against
-// two different pictures of where the user is.
+// zone once. The reading is schedule.LoadZones', shared with every loop
+// that needs a local clock, so none of them disagree about where the user is.
 func (s *Server) zones(ctx context.Context) (schedule.Zones, error) {
 	return schedule.LoadZones(ctx, s.store, s.defaultTZ)
 }

@@ -23,7 +23,7 @@ const tickInterval = 2 * time.Second
 // queue up. Single-user, one turn processed at a time: this is not a
 // throughput knob, it is the backstop against an unbounded queue if the
 // model is slow for a stretch. A full buffer means Enqueue returns false and
-// the webhook counts the drop; the message itself is already durably in
+// the inbound handler counts the drop; the message itself is already durably in
 // conversations by the time Enqueue is even called.
 const intakeBufferSize = 32
 
@@ -31,7 +31,7 @@ const intakeBufferSize = 32
 // messages - the seam that keeps a slow model call from ever needing its
 // own goroutine with its own recover(), which CLAUDE.md's two-recover rule
 // (supervisor.tickOnce, the httpapi middleware, nowhere else) forbids.
-// telegram.Inbound.Enqueue's target; satisfies telegram.Dispatcher
+// telegram.Inbound's target; satisfies telegram.Dispatcher
 // structurally.
 type Intake struct {
 	ch     chan transport.IncomingMessage
@@ -44,7 +44,7 @@ func NewIntake(ladder *Ladder) *Intake {
 }
 
 // Enqueue is non-blocking. It returns false when the buffer is full, which
-// the caller (the webhook) counts via navi_inbound_messages_dropped_total
+// the caller (telegram.Inbound) counts via navi_inbound_messages_dropped_total
 // {reason="queue_full"} - no new metric series needed.
 func (in *Intake) Enqueue(msg transport.IncomingMessage) bool {
 	select {

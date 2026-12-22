@@ -70,27 +70,6 @@ func (d Delta) Valid() bool {
 	return false
 }
 
-// Label is how a delta is offered to a person — on a Telegram inline keyboard
-// today, on a web control later.
-//
-// It lives beside the set rather than in the adapter that renders it so that a
-// fifth preset cannot be added without a label, and so that two surfaces cannot
-// name the same delta differently. The wire value is the string itself; this is
-// only ever display.
-func (d Delta) Label() string {
-	switch d {
-	case Delta10m:
-		return "10 min"
-	case Delta1h:
-		return "1 hour"
-	case DeltaTonight:
-		return "Tonight"
-	case DeltaTomorrow:
-		return "Tomorrow"
-	}
-	return string(d)
-}
-
 // deltaList renders the four for an error message.
 func deltaList() string {
 	names := make([]string, len(Deltas))
@@ -210,10 +189,7 @@ func ResolveDelta(d Delta, s Schedule, loc *time.Location, now time.Time) (time.
 // SnoozeAt returns the callback store.SnoozeOccurrence takes: given the item as
 // it stands inside the open write transaction, where its snooze child starts.
 //
-// It exists as a constructor rather than as a block inside one handler because
-// there are two callers now — POST /api/occurrences/{id}/snooze and the Telegram
-// callback handler — and the second must not be a second copy of the delta
-// table. Everything it closes over is resolved before the transaction opens
+// Everything it closes over is resolved before the transaction opens
 // (zones, delta, now), so the closure itself is pure and safe to run under the
 // writer lock, which is the property internal/store depends on to stay free of a
 // schedule import.

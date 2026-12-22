@@ -171,7 +171,7 @@ const DefaultBriefingAt = "07:00"
 //
 // Separate from Telegram because these are role assignments and not Telegram's
 // credentials — the scheduler reads Notify and must not appear to be reading a
-// bot token to do it.
+// token to do it.
 type Transport struct {
 	// Notify is the outbound half of the firing path. Consumed by the scheduler.
 	Notify string
@@ -190,18 +190,12 @@ const LoggingTransport = "logging"
 // session 6.
 const TelegramTransport = "telegram"
 
-// Telegram holds Telegram's credentials. BotToken and WebhookSecret are
-// borrowed and come from the environment with no default (D9).
-//
-// AllowedSenderID does double duty: since session 6 it is the outbound
-// recipient for the notify role, and since session 8 (P1) it is also D8's
-// inbound sender allowlist — this is a single-user system with no user table
-// (S1), so the one chat id this deployment is allowed to hear from is also
-// the only chat it ever needs to send to.
+// Telegram locates telegram-service, the process that holds the bot token and
+// talks to Telegram (D-026). Token is shared by both directions: navi presents it
+// when it sends, and requires it on the chat messages the service forwards.
 type Telegram struct {
-	BotToken        string
-	WebhookSecret   string
-	AllowedSenderID string
+	ServiceURL   string
+	ServiceToken string
 }
 
 // OpenRouterProvider routes every tier through OpenRouter (D-021's default
@@ -223,7 +217,7 @@ const GeminiProvider = "gemini"
 // from silently disagreeing with the other.
 //
 // APIKey is borrowed and comes from the environment with no default (D9),
-// the same rule Telegram's BotToken follows: OPENROUTER_API_KEY when
+// the same rule Telegram's ServiceToken follows: OPENROUTER_API_KEY when
 // Provider is OpenRouterProvider, GOOGLE_API_KEY when it is GeminiProvider.
 //
 // Required whenever CHAT_TRANSPORT=telegram (session 11): that is the
@@ -303,42 +297,17 @@ func Load() (Config, error) {
 	}
 	cfg.Transport.Chat = envString("CHAT_TRANSPORT", "")
 
-	// Required-when-consumed applied to a value chosen by another value, not
-	// just by which session has landed: BotToken and WebhookSecret each read
-	// by exactly one role, AllowedSenderID read by either.
-	notifiesTelegram := cfg.Transport.Notify == TelegramTransport
+	// Required-when-consumed applied to a value chosen by another value: either
+	// role configured as telegram needs the service.
 	chatsTelegram := cfg.Transport.Chat == TelegramTransport
-
-	// BotToken: the scheduler's Send, and — since session 11 — the
-	// conversation loop's reply. Either role configured independently as
-	// telegram requires it now that the webhook calls back out.
-	if notifiesTelegram || chatsTelegram {
-		if cfg.Telegram.BotToken, err = envRequiredString("TELEGRAM_BOT_TOKEN", ""); err != nil {
+	if chatsTelegram || cfg.Transport.Notify == TelegramTransport {
+		if cfg.Telegram.ServiceURL, err = envRequiredString("TELEGRAM_SERVICE_URL", ""); err != nil {
 			return Config{}, err
 		}
-	} else {
-		cfg.Telegram.BotToken = envString("TELEGRAM_BOT_TOKEN", "")
-	}
-
-	// AllowedSenderID: the outbound recipient for Notify, the inbound
-	// allowlist (D8) for Chat. Either role configured independently as
-	// telegram requires it.
-	if notifiesTelegram || chatsTelegram {
-		if cfg.Telegram.AllowedSenderID, err = envRequiredString("ALLOWED_SENDER_ID", ""); err != nil {
+		cfg.Telegram.ServiceURL = strings.TrimRight(cfg.Telegram.ServiceURL, "/")
+		if cfg.Telegram.ServiceToken, err = envRequiredString("TELEGRAM_SERVICE_TOKEN", ""); err != nil {
 			return Config{}, err
 		}
-	} else {
-		cfg.Telegram.AllowedSenderID = envString("ALLOWED_SENDER_ID", "")
-	}
-
-	// WebhookSecret: the webhook's whole authentication mechanism (07-api-spec),
-	// so only Chat requires it.
-	if chatsTelegram {
-		if cfg.Telegram.WebhookSecret, err = envRequiredString("TELEGRAM_WEBHOOK_SECRET", ""); err != nil {
-			return Config{}, err
-		}
-	} else {
-		cfg.Telegram.WebhookSecret = envString("TELEGRAM_WEBHOOK_SECRET", "")
 	}
 
 	// Provider: which upstream config/model.yaml's base_urls are expected to
@@ -360,8 +329,7 @@ func Load() (Config, error) {
 	}
 
 	// APIKey: the conversation loop's model client, wired in session 11.
-	// Required exactly when Chat is telegram, the same shape WebhookSecret
-	// uses — which underlying variable is required depends on Provider above.
+	// Required exactly when Chat is telegram — which underlying variable is required depends on Provider above.
 	if chatsTelegram {
 		if cfg.Model.APIKey, err = envRequiredString(apiKeyVar, ""); err != nil {
 			return Config{}, err

@@ -37,8 +37,13 @@ resolve `navi`, and the rule's `service:` must be `http://localhost:8010`.
 
 ```yaml
 ingress:
+  # Telegram's webhook goes to telegram-service, not to navi (D-026).
   - hostname: navi.example.com
-    path: ^/(app|api|calendar|webhook|healthz)(/.*)?$
+    path: ^/webhook/telegram$
+    service: http://telegram-service:8000
+
+  - hostname: navi.example.com
+    path: ^/(app|api|calendar|healthz)(/.*)?$
     service: http://navi:8000
 
   # Everything else on this hostname, including /metrics, is refused at the
@@ -49,7 +54,8 @@ ingress:
   - service: http_status:404
 ```
 
-`/metrics` is excluded deliberately. It carries no secrets, but it describes
+`/internal/*` is excluded because only telegram-service calls it, over the
+container network. `/metrics` is excluded deliberately. It carries no secrets, but it describes
 usage patterns in detail — when reminders fire, how often, how much the models
 are being called — and Prometheus scrapes it over the container network, so
 nothing needs it from outside the host. Litestream's own metrics (session 7)
@@ -88,7 +94,7 @@ callback query on `/webhook/telegram`, already authenticated by the shared secre
 and already filtered by the sender allowlist (D8, D-006). There is no
 session-less public action path in this service.
 
-`/healthz`, `/webhook/telegram`, the `/api` resolve, snooze and `GET /api/today`
+`/healthz`, the `/api` resolve, snooze and `GET /api/today`
 routes and — since session 20 — the `/app` day view exist today. The ingress
 regex above already matches `/app`, `/app/` and everything under it, so no rule
 changes; what must be true is that the Access policy for `/app/*` is applied in
@@ -129,13 +135,15 @@ your hostname and `you@example.com` with your email.
    `navi.example.com`, Path `api` (and `api/*`), policy `navi-owner-only`.
    (Alternatively add both paths as destinations of one application. Either works.)
 6. **Do not cover `/webhook`, `/healthz` or `/calendar`.** Telegram cannot pass an
-   email PIN, so `/webhook/telegram` has to stay outside Access; it is protected
-   by its shared secret and the sender allowlist. Access only guards the paths
+   email PIN, so `/webhook/telegram` has to stay outside Access; telegram-service
+   protects it with its shared secret and the sender allowlist. Access only guards the paths
    you named, so leaving them out is the whole configuration. Do not create a
    hostname-wide application.
 7. **Add the tunnel's public hostname.** *Networks → Tunnels →* your tunnel →
    *Edit → Published application routes (Public Hostname) → Add*:
-   Hostname `navi.example.com`, Service type `HTTP`, URL `navi:8000`. If you
+   Hostname `navi.example.com`, Service type `HTTP`, URL `navi:8000`.
+   Then add a second route and put it **above** that one: the same hostname,
+   Path `webhook/telegram`, URL `telegram-service:8000`. If you
    manage ingress through a local `config.yml` instead, use the rules in
    section 2 and skip this step. Save.
 8. **Verify, once, by hand.**

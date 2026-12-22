@@ -150,7 +150,7 @@ func run() error {
 		return err
 	}
 
-	chatWebhook, chatIntake, err := chatTransport(cfg.Transport.Chat, cfg.Telegram,
+	chatInbound, chatIntake, err := chatTransport(cfg.Transport.Chat, cfg.Telegram,
 		modelClient, routing, cfg.Files.PersonaPath(),
 		st, mat, table, cfg.Schedule.DefaultTZ, m, log)
 	if err != nil {
@@ -196,14 +196,12 @@ func run() error {
 	// copywriter's context blob, so a streak in a reminder and a streak on the
 	// page are one computation (V6).
 	statsSvc := stats.New(st, cfg.Schedule.DefaultTZ)
-	if chatWebhook != nil {
-		// Zero-value on start (RegisterLoop's argument): a webhook that has
+	if chatInbound != nil {
+		// Zero-value on start (RegisterLoop's argument): an inbound route that has
 		// never seen a message should read as "no data yet" and not be
 		// missing from the series entirely.
 		m.RegisterInboundAccepted(telegram.Name)
-		m.RegisterInboundDropped("allowlist")
 		m.RegisterInboundDropped("queue_full")
-		m.RegisterInboundDropped("callback_decode")
 	}
 
 	// Loops run under their own context so shutdown can drain HTTP first and
@@ -228,13 +226,12 @@ func run() error {
 	// shape.
 	//
 	// The sources are the ones that have a caller. notification joins the set in
-	// the session that gave it one — the Telegram callback handler — and only
-	// when a chat webhook actually exists to receive a tap, on the same rule that
-	// gates the inbound counters above. sweeper still has none until
+	// the session that gave it one, and only when Telegram is wired in: a tap
+	// arrives through the resolve endpoint, sent by telegram-service (D-026). sweeper still has none until
 	// reconciliation, and registering it now would export a zero for something
 	// nothing can send.
 	resolutionSources := []domain.ResolutionSource{domain.ResolvedByWeb, domain.ResolvedByAgent}
-	if chatWebhook != nil {
+	if cfg.Transport.Notify == config.TelegramTransport || chatInbound != nil {
 		resolutionSources = append(resolutionSources, domain.ResolvedByNotification)
 	}
 
@@ -342,7 +339,7 @@ func run() error {
 	}
 	calFeed := feed.New(log.With("component", "feed"), st, calendarToken, cfg.Schedule.DefaultTZ)
 
-	srv := httpapi.New(cfg.HTTP, log, h, m, st, mat, claimFloor, cfg.Schedule.DefaultTZ, chatWebhook,
+	srv := httpapi.New(cfg.HTTP, log, h, m, st, mat, claimFloor, cfg.Schedule.DefaultTZ, chatInbound,
 		statsSvc,
 		web.New(log.With("component", "web"), st, statsSvc, cfg.Schedule.DefaultTZ),
 		calFeed)
@@ -406,7 +403,7 @@ func notifyTransport(name string, tg config.Telegram, log *slog.Logger) (schedul
 	case config.LoggingTransport:
 		return logging.New(log.With("transport", logging.Name)), nil
 	case config.TelegramTransport:
-		return telegram.New(tg.BotToken, tg.AllowedSenderID), nil
+		return telegram.New(tg.ServiceURL, tg.ServiceToken), nil
 	default:
 		return nil, fmt.Errorf("config: NOTIFY_TRANSPORT %q is not a known adapter", name)
 	}
@@ -444,10 +441,10 @@ func modelStack(chatName, provider, apiKey, routingPath string,
 	return model.New(log.With("component", "model"), routing, apiKey, st, m), routing, nil
 }
 
-// chatTransport resolves CHAT_TRANSPORT to an inbound webhook handler and
+// chatTransport resolves CHAT_TRANSPORT to an inbound message handler and
 // the conversation loop that drains it, or to (nil, nil) when nothing names
 // it — today's default outside of P1 testing, in which case
-// /webhook/telegram is never registered (internal/httpapi.New) and no
+// /internal/messages is never registered (internal/httpapi.New) and no
 // conversation loop is ever started.
 //
 // An unknown non-empty name is a boot failure, same reasoning as
@@ -457,7 +454,7 @@ func modelStack(chatName, provider, apiKey, routingPath string,
 // Since session 17 it no longer builds the model client — modelStack does,
 // one level up, because the reconciler's check-in composer needs the same
 // one. What still lives or dies with CHAT_TRANSPORT is the inbound half:
-// the webhook, the tool catalog, and the escalation ladder.
+// the message route, the tool catalog, and the escalation ladder.
 func chatTransport(name string, tg config.Telegram,
 	client *model.Client, routing *model.Routing, personaPath string,
 	st *store.Store, mat *materializer.Materializer, table *defaults.Table, defaultTZ *time.Location,
@@ -467,18 +464,11 @@ func chatTransport(name string, tg config.Telegram,
 		return nil, nil, nil
 	case config.TelegramTransport:
 		tools := agent.New(st, mat, table, defaultTZ, m)
-		chatSender := telegram.New(tg.BotToken, tg.AllowedSenderID)
+		chatSender := telegram.New(tg.ServiceURL, tg.ServiceToken)
 		ladder := conversation.New(client, tools, routing, st, table, personaPath, defaultTZ, chatSender)
 		intake := conversation.NewIntake(ladder)
 
-		// chatSender is handed to the webhook as well as to the ladder: a button
-		// tap is answered and its message edited on the same bot and the same
-		// chat the reminder went out on, so there is nothing to construct twice.
-		// st is passed as the resolver — the same *store.Store the HTTP endpoint
-		// holds, reached through the same two methods, which is how a tap and a
-		// web click cannot end up with different transition rules (D-014).
-		inbound := telegram.NewInbound(tg.WebhookSecret, tg.AllowedSenderID,
-			st, st, chatSender, intake, m, defaultTZ, log.With("transport", telegram.Name))
+		inbound := telegram.NewInbound(tg.ServiceToken, st, intake, m, log.With("transport", telegram.Name))
 		return inbound, intake, nil
 	default:
 		return nil, nil, fmt.Errorf("config: CHAT_TRANSPORT %q is not a known adapter", name)

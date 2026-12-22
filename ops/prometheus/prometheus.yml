@@ -19,6 +19,12 @@ scrape_configs:
     static_configs:
       - targets: ["navi:9200"]
 
+  # telegram-service runs from its own compose file on the same network. It
+  # exports the inbound drops it makes under navi's own series name (D-026).
+  - job_name: telegram-service
+    static_configs:
+      - targets: ["telegram-service:8000"]
+
   - job_name: prometheus
     static_configs:
       - targets: ["localhost:9090"]

@@ -26,9 +26,9 @@ const historyLimit = 20
 // point), so they never count against historyLimit and never appear in a
 // later turn's seeded history - only a turn's terminal outcome does.
 //
-// One wrinkle: in production the webhook already persists the inbound
+// One wrinkle: in production telegram.Inbound already persists the inbound
 // message (for Telegram-redelivery dedup, internal/transport/telegram/
-// webhook.go) before Intake ever calls Handle, so the freshly loaded rows
+// inbound.go) before Intake ever calls Handle, so the freshly loaded rows
 // can include the current turn's own copy as the newest entry. A completed
 // turn always ends in an assistant row (Handle's finish), so the only way
 // the newest row can be role-user with content matching in.Text is that it

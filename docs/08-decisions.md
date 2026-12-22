@@ -575,3 +575,23 @@ feature in this document — waits for three phases it does not otherwise
 depend on technically. Accepted for the same reason P5 waits: better to build
 it once, on real data, than to build it early and have its first weeks of
 output misdiagnose the design.
+
+---
+
+## D-026: Telegram runs in its own service
+
+**Decision.** Everything that speaks the Bot API lives in telegram-service, a
+separate repository and container. navi's `internal/transport/telegram` is a
+client: it sends with one `POST /messages`, and receives chat messages on
+`POST /internal/messages`. A button tap is resolved by the service calling
+`/api/occurrences/{id}/resolve` and `/snooze`, so there is still one state machine
+(D-014).
+
+**Forced by.** Splitting messaging out so it can be deployed and reused on its
+own. navi no longer holds the bot token, which also closes a leak: a failed
+request's error carried the Bot API URL, token included, into the log.
+
+**Cost.** A second container in the fire path. If it is down nothing is delivered;
+the claim is released and retried exactly as for a Telegram outage. The service
+also calls `/api` directly over the container network, where there is no
+authentication, so that network has to stay private.

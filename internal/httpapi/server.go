@@ -111,14 +111,12 @@ type Server struct {
 // whole configuration, so a handler cannot reach a credential it has no
 // business with.
 //
-// chatWebhook is the conversational transport's own inbound handler —
+// chatInbound is the conversational transport's own inbound handler —
 // *telegram.Inbound today, mounted the same way m.Handler() is: the package
 // that owns a wire format hands this one a ready http.Handler rather than
 // this package importing telegram's internals. nil means CHAT_TRANSPORT
-// names nothing (still the default outside P1 testing), in which case the
-// route is never registered and a POST to it 404s from the mux itself rather
-// than reaching a handler with nothing configured to verify against.
-func New(cfg config.HTTP, log *slog.Logger, h *health.Registry, m *metrics.Metrics, st Store, mat *materializer.Materializer, claimFloor time.Time, defaultTZ *time.Location, chatWebhook http.Handler, stats Stats, app Mounter, extra ...Mounter) *http.Server {
+// names nothing, in which case the route is never registered.
+func New(cfg config.HTTP, log *slog.Logger, h *health.Registry, m *metrics.Metrics, st Store, mat *materializer.Materializer, claimFloor time.Time, defaultTZ *time.Location, chatInbound http.Handler, stats Stats, app Mounter, extra ...Mounter) *http.Server {
 	s := &Server{
 		log: log, health: h, metrics: m, store: st, mat: mat,
 		claimFloor: claimFloor, defaultTZ: defaultTZ, stats: stats,
@@ -177,10 +175,10 @@ func New(cfg config.HTTP, log *slog.Logger, h *health.Registry, m *metrics.Metri
 	// patterns in detail and has no reason to leave the host.
 	mux.Handle("GET /metrics", m.Handler())
 
-	if chatWebhook != nil {
-		// Authenticated by its own shared secret (D8), not by Cloudflare
-		// Access — Telegram has no session to put behind it.
-		mux.Handle("POST /webhook/telegram", chatWebhook)
+	if chatInbound != nil {
+		// Called by telegram-service over the container network with a bearer
+		// token. Deliberately outside every path the tunnel ingress publishes.
+		mux.Handle("POST /internal/messages", chatInbound)
 	}
 
 	return &http.Server{

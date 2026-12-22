@@ -58,6 +58,7 @@ It cannot stop a reminder from firing.
 
   all external access via cloudflared tunnel
   /api and /app behind Cloudflare Access; /webhook/telegram behind a shared secret
+  telegram-service is the process between Telegram and both adapters (D-026)
              │
              ▼
        Litestream ──▶ Cloudflare R2 (continuous backup)
@@ -355,13 +356,13 @@ services:
       - DATABASE_PATH=/data/navi.db
       - NOTIFY_TRANSPORT=telegram
       - CHAT_TRANSPORT=telegram
-      - TELEGRAM_BOT_TOKEN=...
-      - TELEGRAM_WEBHOOK_SECRET=...
-      - ALLOWED_SENDER_ID=...
+      - TELEGRAM_SERVICE_URL=http://telegram-service:8000
+      - TELEGRAM_SERVICE_TOKEN=...
       - LITESTREAM_REPLICA_URL=s3://...r2...
 
   cloudflared:
-    # existing service, add an ingress rule for navi:8000
+    # existing service, add ingress rules for navi:8000 and, for
+    # /webhook/telegram, telegram-service:8000
 
   prometheus:
     # scrapes navi:8000/metrics, 15s interval, 90d retention
@@ -379,8 +380,8 @@ boundary.
 Litestream runs as the container entrypoint wrapping the app process, which is
 the standard pattern and avoids a second service.
 
-The bot token and the webhook secret are borrowed credentials and come from the
-environment. The calendar path token is one this deployment owns rather than
+The bot token and the webhook secret are borrowed credentials and live in
+telegram-service's environment, not navi's (D-026). The calendar path token is one this deployment owns rather than
 borrows, so per D10 it is generated into `/data` on first run when absent. Nothing
 that signs or authorizes may have a compiled-in or committed default value: a
 default signing key is indistinguishable from no signing key, and it is the
@@ -477,7 +478,7 @@ Exported on `/metrics` in Prometheus format, scraped locally, rendered in Grafan
 | `navi_copywriter_fallback_total` | counter | How often reminders actually go out as plain titles |
 | `navi_materializer_horizon_days` | gauge | Catches a thinning horizon before the sweeper does |
 | `navi_inbound_messages_accepted_total{transport}` | counter | Messages actually recorded to conversations — not webhook calls, so a Telegram retry that hit the dedup path does not inflate this |
-| `navi_inbound_messages_dropped_total{reason}` | counter | Messages rejected before being recorded; `reason="allowlist"` is the only value as of P1 (D8) |
+| `navi_inbound_messages_dropped_total{reason}` | counter | `queue_full` from navi; `allowlist` (D8) and `callback_decode` from telegram-service |
 
 The `llm_calls` table and the model metrics overlap deliberately. The table is the
 90-day analytical record you write SQL against; the metrics are the live series
@@ -498,6 +499,7 @@ Each row states what breaks, what the user notices, and what the system does.
 | Model provider down | Reminders arrive as plain titles; agent cannot process new requests | Copywriter gives up after the attempt cap and leaves text null; scheduler is unaffected; inbound messages get an explicit apology rather than silence |
 | Copywriter falls behind | Some reminders arrive as plain titles | Fallback in the scheduler, `generation_attempts` bounds the retries |
 | Telegram unreachable | No notification arrives and the agent cannot be messaged | Occurrence stays `pending`, retried on the next tick; reconciliation queues its message and sends on recovery; the web app is unaffected and remains the working surface |
+| telegram-service down | Same as Telegram unreachable; button taps do nothing | Sends fail and are retried on the next tick, and Telegram redelivers inbound updates once the service is back |
 | Container restarts | Brief gap | Occurrences overdue under the threshold fire immediately; older ones go to reconciliation rather than firing a backlog |
 | Cloudflare Tunnel down | No web app | Local firing continues, and outbound Telegram is unaffected because it dials out. Inbound depends on the adapter mode: webhook delivery stalls until Telegram's retries succeed, `getUpdates` long-polling does not care at all |
 | Materializer misses a night | Occurrences thin out beyond the horizon | Hourly sweeper detects a horizon shorter than 25 days and re-runs |

@@ -171,10 +171,8 @@ func run() error {
 		return err
 	}
 
-	// After both endpoints, because a button tap reaches the same two store
-	// methods they do and there is no point checking the wiring before the
-	// thing it is wired to.
-	if err := reportCallback(ctx, st, cfg.Schedule.DefaultTZ.String(), cfg.Schedule.DefaultTZ, log); err != nil {
+	// After both endpoints, because a button tap goes through them.
+	if err := reportTelegram(ctx, st, cfg.Schedule.DefaultTZ.String(), cfg.Schedule.DefaultTZ, log); err != nil {
 		return err
 	}
 
@@ -1239,8 +1237,8 @@ func reportFire(ctx context.Context, st *store.Store, tz string, log *slog.Logge
 }
 
 // reportConversations exercises store.CreateConversation's round trip and its
-// dedup guarantee directly, against the same predicate the webhook handler
-// relies on, then hands off to reportWebhook to prove the same thing through
+// dedup guarantee directly, against the same predicate the inbound handler
+// relies on, then hands off to reportInbound to prove the same thing through
 // the actual HTTP handler.
 func reportConversations(ctx context.Context, st *store.Store, log *slog.Logger) error {
 	fmt.Printf("\nconversations\n")
@@ -1267,7 +1265,7 @@ func reportConversations(ctx context.Context, st *store.Store, log *slog.Logger)
 
 	// Same (transport, external_id) again: the update dedup path Telegram's
 	// retry-on-non-2xx behaviour depends on, exercised at the store level
-	// before reportWebhook exercises it through the handler.
+	// before reportInbound exercises it through the handler.
 	dup, insertedAgain, err := st.CreateConversation(ctx, domain.NewConversation{
 		Role:       domain.RoleUser,
 		Content:    "naviseed round trip, redelivered",
@@ -1281,12 +1279,12 @@ func reportConversations(ctx context.Context, st *store.Store, log *slog.Logger)
 		insertedAgain, dup.ID == first.ID, dup.Content == first.Content,
 		verdict(!insertedAgain && dup.ID == first.ID && dup.Content == first.Content))
 
-	return reportWebhook(ctx, st, log)
+	return reportInbound(ctx, st, log)
 }
 
 // fakeDispatcher stands in for internal/conversation.Intake: it satisfies
 // telegram.Dispatcher without pulling a model client or an escalation
-// ladder into a webhook-only check. full simulates a saturated intake
+// ladder into an inbound-only check. full simulates a saturated intake
 // buffer — Enqueue always returns false — without needing to actually fill
 // one.
 type fakeDispatcher struct {
@@ -1302,80 +1300,71 @@ func (d *fakeDispatcher) Enqueue(msg transport.IncomingMessage) bool {
 	return true
 }
 
-// reportWebhook drives telegram.Inbound.ServeHTTP directly, in process,
-// against the real store — the same "exercise the component without a
-// listener" style reportFire uses for the scheduler. It proves secret
-// rejection, allowlist drop, acceptance and update dedup through the actual
-// handler rather than only through the store method underneath it, and,
-// since session 11, that an accepted message is handed to the Dispatcher
-// exactly once — never on a deduped redelivery — and that a saturated
-// dispatcher still acknowledges the webhook while counting the drop.
-func reportWebhook(ctx context.Context, st *store.Store, log *slog.Logger) error {
-	fmt.Printf("\nwebhook  POST /webhook/telegram\n")
+// reportInbound drives POST /internal/messages through the real mux, handler and
+// store. It proves token rejection, acceptance and dedup, that an accepted message
+// is handed to the Dispatcher exactly once — never on a redelivery — and that a
+// saturated dispatcher still acknowledges the message while counting the drop.
+func reportInbound(ctx context.Context, st *store.Store, log *slog.Logger) error {
+	fmt.Printf("\ninbound  POST /internal/messages\n")
 
-	const (
-		secret     = "naviseed-webhook-secret"
-		allowedID  = "111"
-		strangerID = "999"
-	)
+	const token = "naviseed-service-token"
 	m := metrics.New()
 	m.RegisterInboundAccepted(telegram.Name)
-	m.RegisterInboundDropped("allowlist")
 	m.RegisterInboundDropped("queue_full")
-	disp := &fakeDispatcher{}
-	// nil resolver and nil api: this section is the message half, and a
-	// callback query with nothing wired to resolve it is acknowledged and
-	// ignored — the state every build before session 15 was in. The tap half is
-	// reportCallback's.
-	h := telegram.NewInbound(secret, allowedID, st, nil, nil, disp, m, nil,
-		log.With("component", "webhook"))
 
-	post := func(handler http.Handler, secretHeader, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/webhook/telegram", strings.NewReader(body))
-		if secretHeader != "" {
-			req.Header.Set("X-Telegram-Bot-Api-Secret-Token", secretHeader)
-		}
+	route := func(d telegram.Dispatcher) http.Handler {
+		return httpapi.New(config.HTTP{Addr: ":0"}, log.With("component", "httpapi"),
+			health.New(), m, st, nil, time.Time{}, time.UTC,
+			telegram.NewInbound(token, st, d, m, log.With("component", "inbound")), nil, nil).Handler
+	}
+	post := func(handler http.Handler, bearer, id, text string) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]any{
+			"sender_id": "111", "text": text, "transport": "telegram",
+			"external_id": id, "received_at": time.Now().UTC(),
+		})
+		req := httptest.NewRequest(http.MethodPost, "/internal/messages", strings.NewReader(string(body)))
+		req.Header.Set("Authorization", "Bearer "+bearer)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req.WithContext(ctx))
 		return rec
 	}
-	update := func(id int, senderID, text string) string {
-		return fmt.Sprintf(`{"update_id":%d,"message":{"from":{"id":%s},"text":%q}}`, id, senderID, text)
+	stored := func(id string) bool {
+		_, err := st.GetConversationByExternalID(ctx, telegram.Name, id)
+		return err == nil
 	}
 
-	wrong := post(h, "wrong-secret", update(9001, allowedID, "hi"))
-	fmt.Printf("  wrong secret            status %d  %s\n",
-		wrong.Code, verdict(wrong.Code == http.StatusUnauthorized))
+	disp := &fakeDispatcher{}
+	h := route(disp)
 
-	stranger := post(h, secret, update(9002, strangerID, "hi"))
-	_, strangerErr := st.GetConversationByExternalID(ctx, telegram.Name, "9002")
-	strangerDropped := errors.Is(strangerErr, store.ErrNotFound)
-	fmt.Printf("  non-allowlisted sender  status %d  dropped, nothing stored %v  %s\n",
-		stranger.Code, strangerDropped, verdict(stranger.Code == http.StatusOK && strangerDropped))
+	for _, bearer := range []string{"wrong", ""} {
+		rec := post(h, bearer, "9001", "hi")
+		fmt.Printf("  bearer %-16q status %d  %s\n", bearer, rec.Code,
+			verdict(rec.Code == http.StatusUnauthorized && !stored("9001")))
+	}
+	noID := post(h, token, "", "hi")
+	fmt.Printf("  no external_id          status %d  %s\n", noID.Code,
+		verdict(noID.Code == http.StatusBadRequest && len(disp.calls) == 0))
 
-	accepted := post(h, secret, update(9003, allowedID, "naviseed webhook probe"))
+	accepted := post(h, token, "9003", "naviseed inbound probe")
 	row, err := st.GetConversationByExternalID(ctx, telegram.Name, "9003")
 	if err != nil {
 		return err
 	}
-	dispatched := len(disp.calls) == 1 && disp.calls[0].Text == "naviseed webhook probe"
-	fmt.Printf("  allowlisted sender      status %d  content %q  dispatched %v  %s\n",
+	dispatched := len(disp.calls) == 1 && disp.calls[0].Text == "naviseed inbound probe"
+	fmt.Printf("  accepted                status %d  content %q  dispatched %v  %s\n",
 		accepted.Code, row.Content, dispatched,
-		verdict(accepted.Code == http.StatusOK && row.Content == "naviseed webhook probe" && dispatched))
+		verdict(accepted.Code == http.StatusOK && row.Content == "naviseed inbound probe" && dispatched))
 
-	redelivered := post(h, secret, update(9003, allowedID, "naviseed webhook probe, redelivered"))
+	redelivered := post(h, token, "9003", "naviseed inbound probe, redelivered")
 	again, err := st.GetConversationByExternalID(ctx, telegram.Name, "9003")
 	if err != nil {
 		return err
 	}
-	fmt.Printf("  duplicate update_id     status %d  same row %v, content unchanged %v, not re-dispatched %v  %s\n",
+	fmt.Printf("  duplicate external_id   status %d  same row %v, content unchanged %v, not re-dispatched %v  %s\n",
 		redelivered.Code, again.ID == row.ID, again.Content == row.Content, len(disp.calls) == 1,
 		verdict(redelivered.Code == http.StatusOK && again.ID == row.ID && again.Content == row.Content && len(disp.calls) == 1))
 
-	full := &fakeDispatcher{full: true}
-	hFull := telegram.NewInbound(secret, allowedID, st, nil, nil, full, m, nil,
-		log.With("component", "webhook"))
-	fullResp := post(hFull, secret, update(9004, allowedID, "queue full probe"))
+	fullResp := post(route(&fakeDispatcher{full: true}), token, "9004", "queue full probe")
 	metricsRec := httptest.NewRecorder()
 	m.Handler().ServeHTTP(metricsRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	queueFullCounted := strings.Contains(metricsRec.Body.String(), `navi_inbound_messages_dropped_total{reason="queue_full"} 1`)
@@ -1564,8 +1553,8 @@ func fireOccurrence(ctx context.Context, st *store.Store, item domain.Item, at t
 }
 
 // reportResolve drives POST /api/occurrences/{id}/resolve through a real
-// httpapi server, the same no-socket way reportWebhook drives the Telegram
-// webhook: an http.Handler and httptest, so the route, the decode, the outcome
+// httpapi server, the same no-socket way reportInbound drives the inbound
+// route: an http.Handler and httptest, so the route, the decode, the outcome
 // mapping and the store write are all the ones production runs.
 //
 // The four cases are the four rows of docs/07-api-spec.md#idempotency. The
@@ -1932,505 +1921,117 @@ func reportSnooze(ctx context.Context, st *store.Store, tz string, fallback *tim
 	return nil
 }
 
-// fakeTelegram stands in for the Bot API so the calls an adapter makes are
-// observable rather than assumed.
-//
-// It is what makes N6 checkable at all: "the message updates in place, leaving
-// one message in the chat rather than two" is a claim about which methods were
-// called and in what order, and there is nowhere else to read that from.
-type fakeTelegram struct {
-	srv *httptest.Server
+// reportTelegram drives the two navi halves of the telegram-service contract
+// (D-026): a real scheduler pass through the real adapter against a recording
+// stand-in for the service, then the resolve calls the service makes for a tap.
+// Keyboards, toasts and message edits are the service's own and tested there.
+func reportTelegram(ctx context.Context, st *store.Store, tz string, fallback *time.Location, log *slog.Logger) error {
+	fmt.Println("\ntelegram-service  sends and taps")
 
-	mu    sync.Mutex
-	calls []apiCall
-
-	// editFails makes editMessageText return the API's own refusal, which is
-	// the live half of N6's fallback — a message too old or since deleted.
-	editFails bool
-
-	nextMessageID int
-}
-
-type apiCall struct {
-	Method string
-	Body   map[string]any
-}
-
-func newFakeTelegram() *fakeTelegram {
-	f := &fakeTelegram{nextMessageID: 5000}
-	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
-	return f
-}
-
-func (f *fakeTelegram) handle(w http.ResponseWriter, r *http.Request) {
-	// /bot<token>/<method>
-	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-	method := parts[len(parts)-1]
-
-	var body map[string]any
-	raw, _ := io.ReadAll(r.Body)
-	_ = json.Unmarshal(raw, &body)
-
-	f.mu.Lock()
-	f.calls = append(f.calls, apiCall{Method: method, Body: body})
-	id := f.nextMessageID
-	f.nextMessageID++
-	fails := f.editFails
-	f.mu.Unlock()
-
-	w.Header().Set("Content-Type", "application/json")
-	if fails && method == "editMessageText" {
-		w.WriteHeader(http.StatusBadRequest)
-		fmt.Fprint(w, `{"ok":false,"error_code":400,"description":"message to edit not found"}`)
-		return
-	}
-	fmt.Fprintf(w, `{"ok":true,"result":{"message_id":%d}}`, id)
-}
-
-func (f *fakeTelegram) URL() string { return f.srv.URL }
-func (f *fakeTelegram) Close()      { f.srv.Close() }
-
-func (f *fakeTelegram) reset() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.calls = nil
-}
-
-// methods is the call sequence, which is the assertion for "answerCallbackQuery
-// then editMessageText, in that order".
-func (f *fakeTelegram) methods() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := make([]string, len(f.calls))
-	for i, c := range f.calls {
-		out[i] = c.Method
-	}
-	return out
-}
-
-func (f *fakeTelegram) count(method string) int {
-	n := 0
-	for _, m := range f.methods() {
-		if m == method {
-			n++
-		}
-	}
-	return n
-}
-
-// last returns the most recent body for a method, or nil.
-func (f *fakeTelegram) last(method string) map[string]any {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for i := len(f.calls) - 1; i >= 0; i-- {
-		if f.calls[i].Method == method {
-			return f.calls[i].Body
-		}
-	}
-	return nil
-}
-
-// button is one decoded inline keyboard button.
-type button struct {
-	Text string
-	Data string
-}
-
-// keyboardOf pulls reply_markup out of a recorded body. A nil result means the
-// message carried no keyboard, which is itself an assertion in two places: the
-// edit that folds an outcome in must drop it.
-func keyboardOf(body map[string]any) [][]button {
-	markup, ok := body["reply_markup"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	rows, ok := markup["inline_keyboard"].([]any)
-	if !ok {
-		return nil
-	}
-	out := make([][]button, 0, len(rows))
-	for _, r := range rows {
-		cells, ok := r.([]any)
-		if !ok {
-			continue
-		}
-		row := make([]button, 0, len(cells))
-		for _, c := range cells {
-			b, ok := c.(map[string]any)
-			if !ok {
-				continue
-			}
-			text, _ := b["text"].(string)
-			data, _ := b["callback_data"].(string)
-			row = append(row, button{Text: text, Data: data})
-		}
-		out = append(out, row)
-	}
-	return out
-}
-
-// str reads a string field that may have been omitted.
-func str(body map[string]any, key string) string {
-	if body == nil {
-		return ""
-	}
-	s, _ := body[key].(string)
-	return s
-}
-
-// reportCallback drives the Telegram callback path end to end: a real
-// scheduler pass through the real adapter renders the keyboard, and synthetic
-// callback_query updates go through the real Inbound handler against a fake Bot
-// API.
-//
-// It is the P2 exit criteria as assertions. Nothing here writes a status by
-// hand or calls a store method the adapter would not have called — the whole
-// question is whether a tap reaches the same state machine everything else
-// does, and a shortcut anywhere in the middle would stop answering it.
-func reportCallback(ctx context.Context, st *store.Store, tz string, fallback *time.Location, log *slog.Logger) error {
-	fmt.Println("\ncallback  POST /webhook/telegram (button taps)")
-
-	const (
-		secret    = "naviseed-callback-secret"
-		allowedID = "111"
+	const token = "naviseed-service-token"
+	var (
+		mu    sync.Mutex
+		paths []string
+		auth  string
+		sent  map[string]any
+		reply = `{"external_id":"5000"}`
+		code  = http.StatusOK
 	)
+	svc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		auth = r.Header.Get("Authorization")
+		sent = nil
+		_ = json.NewDecoder(r.Body).Decode(&sent)
+		w.WriteHeader(code)
+		_, _ = io.WriteString(w, reply)
+	}))
+	defer svc.Close()
 
 	m := metrics.New()
-	m.RegisterInboundDropped("callback_decode")
-
-	api := newFakeTelegram()
-	defer api.Close()
-
-	tg := telegram.New("naviseed-token", allowedID, telegram.WithAPIBase(api.URL()))
-	h := telegram.NewInbound(secret, allowedID, st, st, tg, nil, m, fallback,
-		log.With("component", "callback"))
-
-	updateID := 9100
-	tap := func(data string, messageID int, text string) *httptest.ResponseRecorder {
-		updateID++
-		body := fmt.Sprintf(
-			`{"update_id":%d,"callback_query":{"id":"cb-%d","from":{"id":%s},"data":%q,`+
-				`"message":{"message_id":%d,"chat":{"id":%s},"text":%q}}}`,
-			updateID, updateID, allowedID, data, messageID, allowedID, text)
-
-		req := httptest.NewRequest(http.MethodPost, "/webhook/telegram", strings.NewReader(body))
-		req.Header.Set("X-Telegram-Bot-Api-Secret-Token", secret)
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req.WithContext(ctx))
-		return rec
-	}
-
-	item, err := seedFireItem(ctx, st, "callback path probe", domain.NotifyAtTime, tz)
+	tg := telegram.New(svc.URL, token)
+	item, err := seedFireItem(ctx, st, "telegram path probe", domain.NotifyAtTime, tz)
 	if err != nil {
 		return err
 	}
-
-	// notify sends one occurrence through the real fire path with the real
-	// adapter attached, so the keyboard under assertion is the one a reminder
-	// actually carries — not one this file built to match.
-	notify := func(title string) (domain.Occurrence, error) {
-		occ, err := fireOccurrence(ctx, st, item, time.Now().Add(-time.Minute), ptr(title))
-		if err != nil {
-			return domain.Occurrence{}, err
-		}
-		sched := scheduler.New(log.With("component", "scheduler-callback"), st, tg, m, time.Now())
-		if _, err := sched.Fire(ctx); err != nil {
-			return domain.Occurrence{}, err
-		}
-		return st.GetOccurrence(ctx, occ.ID)
-	}
-
-	// 1. supports_actions is true and the keyboard is real. The callback_data
-	// budget is the thing worth measuring: 64 bytes is the whole reason
-	// 07-api-spec declines to build a signed-token scheme here.
-	api.reset()
-	occ, err := notify("callback probe body")
+	occ, err := fireOccurrence(ctx, st, item, time.Now().Add(-time.Minute), ptr("telegram probe body"))
 	if err != nil {
 		return err
 	}
-	sent := api.last("sendMessage")
-	kb := keyboardOf(sent)
+	sched := scheduler.New(log.With("component", "scheduler-telegram"), st, tg, m, time.Now())
 
-	rendered := len(kb) == 1 && len(kb[0]) == 3
-	longest := 0
-	data := make([]string, 0, 3)
-	if rendered {
-		for _, b := range kb[0] {
-			data = append(data, b.Data)
-			if len(b.Data) > longest {
-				longest = len(b.Data)
-			}
-		}
-	}
-	keyboardOK := rendered &&
-		data[0] == "n1:complete:"+occ.ID &&
-		data[1] == "n1:menu:"+occ.ID &&
-		data[2] == "n1:skip:"+occ.ID &&
-		longest <= 64
-	fmt.Printf("  keyboard on the reminder  %d row(s), %d button(s), longest callback_data %d/64 bytes  %s\n",
-		len(kb), len(kb[0]), longest, verdict(keyboardOK))
-
-	// 2. One tap resolves it, and the message is edited rather than followed by
-	// a second one — the first two exit criteria, and they are one assertion
-	// because "in place" is exactly "no sendMessage beside the edit".
-	api.reset()
-	done := tap("n1:complete:"+occ.ID, 5001, "callback probe body")
-	after, err := st.GetOccurrence(ctx, occ.ID)
-	if err != nil {
-		return err
-	}
-	edit := api.last("editMessageText")
-	seq := api.methods()
-	oneTapOK := done.Code == http.StatusOK &&
-		after.Status == domain.StatusCompleted &&
-		after.ResolvedAt != nil &&
-		after.ResolutionSource != nil && *after.ResolutionSource == domain.ResolvedByNotification &&
-		len(seq) == 2 && seq[0] == "answerCallbackQuery" && seq[1] == "editMessageText" &&
-		api.count("sendMessage") == 0 &&
-		keyboardOf(edit) == nil
-	fmt.Printf("  Done resolves in one tap  status %d  %s  source=%s  calls=%v  keyboard dropped %v  %s\n",
-		done.Code, after.Status, sourceOf(after.ResolutionSource), seq,
-		keyboardOf(edit) == nil, verdict(oneTapOK))
-	fmt.Printf("    toast %q  message %q\n",
-		str(api.last("answerCallbackQuery"), "text"), str(edit, "text"))
-
-	// 3. The double tap. Same terminal state again is the idempotency table's
-	// second row: 200, nothing written, and the metric still reads one.
-	firstResolvedAt := domain.FormatTime(*after.ResolvedAt)
-	api.reset()
-	twice := tap("n1:complete:"+occ.ID, 5001, "callback probe body")
-	again, err := st.GetOccurrence(ctx, occ.ID)
-	if err != nil {
-		return err
-	}
-	unchanged := domain.FormatTime(*again.ResolvedAt) == firstResolvedAt
-	fmt.Printf("  double tap does not double-record  status %d  resolved_at unchanged %v  toast %q  %s\n",
-		twice.Code, unchanged, str(api.last("answerCallbackQuery"), "text"),
-		verdict(twice.Code == http.StatusOK && unchanged))
-
-	// 4. The two-stage snooze keyboard. menu writes nothing at all — that is
-	// the property that makes a non-resolving action safe to put on the same
-	// keyboard as three resolving ones.
-	snoozed, err := notify("callback snooze body")
-	if err != nil {
-		return err
-	}
-	api.reset()
-	menu := tap("n1:menu:"+snoozed.ID, 5002, "callback snooze body")
-	stillNotified, err := statusOf(ctx, st, snoozed.ID)
-	if err != nil {
-		return err
-	}
-	presets := keyboardOf(api.last("editMessageReplyMarkup"))
-	menuOK := menu.Code == http.StatusOK &&
-		stillNotified == domain.StatusNotified &&
-		api.count("editMessageText") == 0 &&
-		len(presets) == 2 && len(presets[0]) == len(schedule.Deltas) && len(presets[1]) == 1
-	labels := make([]string, 0, len(schedule.Deltas))
-	if len(presets) > 0 {
-		for _, b := range presets[0] {
-			labels = append(labels, b.Text)
-		}
-	}
-	fmt.Printf("  Snooze opens the presets  status %d  occurrence still %s  presets %v  %s\n",
-		menu.Code, stillNotified, labels, verdict(menuOK))
-
-	api.reset()
-	pushed := tap("n1:snooze:"+snoozed.ID+":1h", 5002, "callback snooze body")
-	parent, err := st.GetOccurrence(ctx, snoozed.ID)
-	if err != nil {
-		return err
-	}
-	chain, err := st.ChainFor(ctx, snoozed.ID)
-	if err != nil {
-		return err
-	}
-	snoozeOK := pushed.Code == http.StatusOK &&
-		parent.Status == domain.StatusSnoozed &&
-		parent.StartsAt.Equal(snoozed.StartsAt) &&
-		parent.ResolutionSource != nil && *parent.ResolutionSource == domain.ResolvedByNotification &&
-		chain.SnoozeCount == 1
-	fmt.Printf("  a preset snoozes it       status %d  parent %s  starts_at unmoved %v  chain snooze_count=%d  %s\n",
-		pushed.Code, parent.Status, parent.StartsAt.Equal(snoozed.StartsAt), chain.SnoozeCount,
-		verdict(snoozeOK))
-
-	// The clock in the toast is the device zone, which reportZones has already
-	// set to Europe/Lisbon by the time this runs — not the deployment default.
-	// That is the intended behaviour and it is worth naming, because a reader
-	// comparing the number against their own wall clock would otherwise think
-	// it wrong: the item's zone resolves the delta, the device's reports it.
-	deviceZone := fallback.String()
-	if name, ok, err := st.CurrentTZ(ctx); err == nil && ok {
-		deviceZone = name
-	}
-	fmt.Printf("    toast %q  message %q  (clock in %s, the device zone)\n",
-		str(api.last("answerCallbackQuery"), "text"), str(api.last("editMessageText"), "text"),
-		deviceZone)
-
-	if err := reportCallbackCap(ctx, st, m, api, tap, notify, log); err != nil {
-		return err
-	}
-	if err := reportCallbackMalformed(ctx, st, m, api, tap, occ.ID); err != nil {
-		return err
-	}
-	if err := reportCallbackEditFallback(api, tap, notify); err != nil {
-		return err
-	}
-
-	// resolution_source = notification, reachable for the first time.
-	metricsRec := httptest.NewRecorder()
-	m.Handler().ServeHTTP(metricsRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	for _, want := range []string{
-		`navi_occurrence_transitions_total{from="notified",source="notification",to="completed"} 1`,
-		`navi_occurrence_transitions_total{from="notified",source="notification",to="snoozed"} 1`,
-		`navi_occurrence_transitions_total{from="notified",source="notification",to="missed"} 1`,
-	} {
-		fmt.Printf("  transitions metric      %s  %s\n",
-			want, verdict(strings.Contains(metricsRec.Body.String(), want)))
-	}
-	return nil
-}
-
-// reportCallbackCap walks a chain to its cap through the keyboard and checks
-// the toast says what the 409 would have (R8).
-func reportCallbackCap(
-	ctx context.Context,
-	st *store.Store,
-	m *metrics.Metrics,
-	api *fakeTelegram,
-	tap func(data string, messageID int, text string) *httptest.ResponseRecorder,
-	notify func(title string) (domain.Occurrence, error),
-	log *slog.Logger,
-) error {
-	root, err := notify("callback cap body")
-	if err != nil {
-		return err
-	}
-	item, err := st.GetItem(ctx, root.ItemID)
-	if err != nil {
-		return err
-	}
-
-	// Walk to the cap the way reportSnoozeCap does: through the store, with
-	// each link landing in the past so the next scheduler pass can claim it and
-	// make it notified. Only the last step goes through the keyboard, because
-	// the keyboard is what this section is checking and the walk is scaffolding.
-	pastMinute := func(domain.Item, domain.Occurrence) (time.Time, error) {
-		return time.Now().Add(-30 * time.Second), nil
-	}
-	current := root
-	for depth := 0; depth < item.SnoozeCap; depth++ {
-		res, err := st.SnoozeOccurrence(ctx, current.ID, domain.ResolvedByNotification, time.Now(), pastMinute)
-		if err != nil {
-			return err
-		}
-		if res.CapReached {
-			return fmt.Errorf("naviseed: callback cap: hit the cap at depth %d of %d", depth, item.SnoozeCap)
-		}
-		if err := fireAll(ctx, st, m, log); err != nil {
-			return err
-		}
-		if current, err = st.GetOccurrence(ctx, res.Child.ID); err != nil {
-			return err
-		}
-	}
-
-	api.reset()
-	over := tap("n1:snooze:"+current.ID+":10m", 5003, "callback cap body")
-	final, err := st.GetOccurrence(ctx, current.ID)
-	if err != nil {
-		return err
-	}
-	toast := str(api.last("answerCallbackQuery"), "text")
-	capOK := over.Code == http.StatusOK &&
-		final.Status == domain.StatusMissed &&
-		strings.Contains(toast, "snooze cap") &&
-		strings.Contains(toast, "missed")
-	fmt.Printf("  the cap resolves as missed  %s  toast %q  %s\n",
-		final.Status, toast, verdict(capOK))
-	return nil
-}
-
-// reportCallbackMalformed checks the three ways a payload fails to decode. All
-// three take one path: a toast, a counter, and nothing else.
-func reportCallbackMalformed(
-	ctx context.Context,
-	st *store.Store,
-	m *metrics.Metrics,
-	api *fakeTelegram,
-	tap func(data string, messageID int, text string) *httptest.ResponseRecorder,
-	knownID string,
-) error {
-	before, err := statusOf(ctx, st, knownID)
-	if err != nil {
-		return err
-	}
-
-	cases := []struct {
-		name string
-		data string
+	// 1. The service refusing, and a 200 that is not the service's, both leave
+	// the reminder pending so the next tick retries it.
+	for _, c := range []struct {
+		name, reply string
+		code        int
 	}{
-		{"unframed", "garbage"},
-		{"unknown version", "n0:complete:" + knownID},
-		{"id is not a ULID", "n1:complete:not-a-ulid"},
-		{"arg on a non-snooze action", "n1:complete:" + knownID + ":1h"},
-	}
-	for _, c := range cases {
-		api.reset()
-		rec := tap(c.data, 5004, "callback probe body")
-		ok := rec.Code == http.StatusOK &&
-			api.count("editMessageText") == 0 &&
-			api.count("editMessageReplyMarkup") == 0 &&
-			api.count("sendMessage") == 0 &&
-			api.count("answerCallbackQuery") == 1
-		fmt.Printf("  malformed: %-26s status %d  answered only %v  %s\n",
-			c.name, rec.Code, ok, verdict(ok))
+		{"service answers 502", `{"error":"telegram_failed","message":"down"}`, http.StatusBadGateway},
+		{"200 with no external_id", `<html>not the service</html>`, http.StatusOK},
+	} {
+		mu.Lock()
+		reply, code = c.reply, c.code
+		mu.Unlock()
+		_, _ = sched.Fire(ctx)
+		status, err := statusOf(ctx, st, occ.ID)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("  %-24s occurrence %s  %s\n", c.name, status, verdict(status == domain.StatusPending))
 	}
 
-	after, err := statusOf(ctx, st, knownID)
+	// 2. The send itself: route, bearer token, and the exact body.
+	mu.Lock()
+	reply, code, paths = `{"external_id":"5000"}`, http.StatusOK, nil
+	mu.Unlock()
+	if _, err := sched.Fire(ctx); err != nil {
+		return err
+	}
+	status, err := statusOf(ctx, st, occ.ID)
 	if err != nil {
 		return err
 	}
+	mu.Lock()
+	got, _ := json.Marshal(sent)
+	want, _ := json.Marshal(map[string]any{
+		"body": "telegram probe body", "subject_id": occ.ID, "priority": item.Priority,
+		"actions": []map[string]string{
+			{"id": "complete", "label": "Done"}, {"id": "snooze", "label": "Snooze"}, {"id": "skip", "label": "Skip"},
+		},
+	})
+	sendOK := len(paths) == 1 && paths[0] == "POST /messages" && auth == "Bearer "+token &&
+		string(got) == string(want) && status == domain.StatusNotified
+	mu.Unlock()
+	fmt.Printf("  reminder reaches it      occurrence %s  %s  %s\n", status, got, verdict(sendOK))
+
+	// 3. A tap, as the service sends it, twice. applied is what lets the service
+	// say "Already done." the second time.
+	srv := httpapi.New(config.HTTP{Addr: ":0"}, log.With("component", "httpapi"),
+		health.New(), m, st, materializer.New(log.With("component", "mat-telegram"), st, fallback),
+		time.Time{}, fallback, nil, nil, nil)
+	for i, wantApplied := range []bool{true, false} {
+		req := httptest.NewRequest(http.MethodPost, "/api/occurrences/"+occ.ID+"/resolve",
+			strings.NewReader(`{"status":"completed","source":"notification"}`))
+		rec := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(rec, req.WithContext(ctx))
+		var body struct {
+			Status  string `json:"status"`
+			Source  string `json:"resolution_source"`
+			Applied *bool  `json:"applied"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			return err
+		}
+		ok := rec.Code == http.StatusOK && body.Status == "completed" && body.Source == "notification" &&
+			body.Applied != nil && *body.Applied == wantApplied
+		fmt.Printf("  tap %d on Done            status %d  want applied=%v  %s\n", i+1, rec.Code, wantApplied, verdict(ok))
+	}
+
 	metricsRec := httptest.NewRecorder()
 	m.Handler().ServeHTTP(metricsRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	counted := strings.Contains(metricsRec.Body.String(),
-		`navi_inbound_messages_dropped_total{reason="callback_decode"} 4`)
-	fmt.Printf("  malformed: nothing written  %s -> %s  drop counted %v  %s\n",
-		before, after, counted, verdict(before == after && counted))
-	return nil
-}
-
-// reportCallbackEditFallback is N6's other half: an edit the API refuses falls
-// back to a short confirmation, so the outcome is never lost even though it
-// costs the second message N6 exists to avoid.
-func reportCallbackEditFallback(
-	api *fakeTelegram,
-	tap func(data string, messageID int, text string) *httptest.ResponseRecorder,
-	notify func(title string) (domain.Occurrence, error),
-) error {
-	occ, err := notify("callback fallback body")
-	if err != nil {
-		return err
-	}
-
-	api.reset()
-	api.mu.Lock()
-	api.editFails = true
-	api.mu.Unlock()
-	defer func() {
-		api.mu.Lock()
-		api.editFails = false
-		api.mu.Unlock()
-	}()
-
-	rec := tap("n1:skip:"+occ.ID, 5005, "callback fallback body")
-	confirmation := api.last("sendMessage")
-	ok := rec.Code == http.StatusOK &&
-		api.count("editMessageText") == 1 &&
-		api.count("sendMessage") == 1 &&
-		keyboardOf(confirmation) == nil
-	fmt.Printf("  edit refused -> confirmation  status %d  sent %q, no keyboard %v  %s\n",
-		rec.Code, str(confirmation, "text"), keyboardOf(confirmation) == nil, verdict(ok))
+	const series = `navi_occurrence_transitions_total{from="notified",source="notification",to="completed"} 1`
+	fmt.Printf("  transitions metric       %s  %s\n", series, verdict(strings.Contains(metricsRec.Body.String(), series)))
 	return nil
 }
 
@@ -4563,7 +4164,7 @@ func reportModelClient(ctx context.Context, st *store.Store, log *slog.Logger, r
 	fmt.Printf("  timeout bounded                 elapsed=%s kind=%s row_latency_ms=%s  %s\n",
 		elapsed.Round(time.Millisecond), kind3, intOrNull(rowTimeout.LatencyMS), verdict(ok3))
 
-	// The two metric families, scraped the same way reportWebhook scrapes
+	// The two metric families, scraped the same way reportInbound scrapes
 	// navi_inbound_messages_accepted_total: through the handler, not by
 	// reaching into the registry.
 	metricsReq := httptest.NewRequest(http.MethodGet, "/metrics", nil)

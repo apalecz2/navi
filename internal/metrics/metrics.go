@@ -417,8 +417,9 @@ func (m *Metrics) IncInboundAccepted(transport string) {
 }
 
 // IncInboundDropped counts one inbound message rejected before it was
-// recorded — today only "allowlist" (D8), labeled for the reasons a future
-// adapter or check might add.
+// recorded — or, for "queue_full", recorded but never handed to the
+// agent. telegram-service exports the same series for the allowlist and
+// callback_decode drops it makes (D-026).
 func (m *Metrics) IncInboundDropped(reason string) {
 	m.inboundDropped.WithLabelValues(reason).Inc()
 }

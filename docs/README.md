@@ -22,7 +22,8 @@ real host. These documents remain the agreed specification.
 Go, SQLite in WAL mode, and server-rendered HTML (templ, HTMX and Alpine, with
 uPlot for the statistics charts). One static binary running an
 HTTP API and seven supervised background loops, behind a Cloudflare Tunnel, with
-Litestream replicating to R2 and Prometheus and Grafana alongside.
+Litestream replicating to R2. Prometheus and Grafana run from the separate
+server-monitoring repository.
 
 No web framework, no ORM, no LLM SDK, no SPA. Each of those omissions is a
 decision record rather than an oversight: [D-021](08-decisions.md#d-021-go-rather-than-python),

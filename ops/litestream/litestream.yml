@@ -29,7 +29,7 @@ dbs:
         secret-access-key: ${LITESTREAM_SECRET_ACCESS_KEY}
 
 # litestream's own metrics, container-network only — Prometheus scrapes this
-# the same way it scrapes navi:8000/metrics (ops/prometheus/prometheus.yml).
+# the same way it scrapes navi:8000/metrics (configured in the server-monitoring repository).
 # This is what makes a backup that can't reach its bucket visible on a
 # dashboard rather than only discoverable by reading logs.
 addr: :9200

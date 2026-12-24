@@ -517,6 +517,10 @@ sidecars, not components. Nothing in the fire path reads them, scraping is pull-
 based so a dead Prometheus cannot block the app, and if both die every reminder
 still fires. That is the same degradation rule as everything else here.
 
+**Update, 2026-12-23.** Both containers and navi's dashboards moved to the
+server-monitoring repository, which watches the whole host. The metrics and the
+reasoning above are unchanged.
+
 ---
 
 ## D-024: Goals are a first-class entity, not a third item kind

@@ -126,7 +126,7 @@ it is the wrong one to rush. Everything after it is recoverable.
       the reply asks for a rephrase.
 - [x] `llm_calls` shows a tier-one success rate — `navi_llm_calls_total{task,
       tier, outcome}` has existed since the model client landed; session 12
-      adds `ops/grafana/dashboards/navi-llm.json`, a stat panel computing
+      adds `navi-llm.json` (now in the server-monitoring repository), a stat panel computing
       `crud` tier-1's success ratio directly from that counter plus a
       breakdown table by task/tier/outcome, so the number is a dashboard
       rather than a query someone has to remember to run.

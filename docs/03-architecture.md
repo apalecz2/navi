@@ -363,12 +363,10 @@ services:
   cloudflared:
     # existing service, add ingress rules for navi:8000 and, for
     # /webhook/telegram, telegram-service:8000
-
-  prometheus:
-    # scrapes navi:8000/metrics, 15s interval, 90d retention
-  grafana:
-    # dashboards in ./grafana/dashboards, provisioned from the repo
 ```
+
+Prometheus (scrapes `navi:8000/metrics` every 15s, 90d retention) and Grafana run
+from the separate server-monitoring repository, which also holds navi's dashboards.
 
 The image is built from `scratch`, since a `CGO_ENABLED=0` binary needs nothing
 underneath it but CA certificates and zoneinfo, and both are embedded — the
@@ -485,10 +483,9 @@ The `llm_calls` table and the model metrics overlap deliberately. The table is t
 you look at. Neither replaces the other, and the table's retention policy is why
 the counters exist.
 
-Structured logging via `log/slog` to stdout, JSON in the container. No log
-aggregation stack — `docker logs` and a Grafana dashboard is the correct amount of
-machinery for one user on one box, and adding Loki here would contradict D-019 for
-no benefit.
+Structured logging via `log/slog` to stdout, JSON in the container. navi ships no
+log aggregation of its own (D-019); the server-monitoring stack collects the logs of
+every container on the host, this one included.
 
 ## Failure modes
 

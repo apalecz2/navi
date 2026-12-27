@@ -632,7 +632,7 @@ func reportDigest(ctx context.Context, st *store.Store, table *defaults.Table, r
 	if err != nil {
 		return err
 	}
-	chat := conversation.Confirmation("get_stats", res)
+	chat := conversation.Confirmation("get_stats", res, time.UTC)
 	toolJSON, _ := json.Marshal(res.Stats)
 	sumJSON, _ := json.Marshal(sum)
 

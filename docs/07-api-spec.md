@@ -612,7 +612,7 @@ secret and dropped anything not from the allowlisted sender.
   "external_id": "<telegram update id>", "received_at": "2026-12-21T15:04:05Z" }
 ```
 
-Recorded to `conversations`, deduplicated on `external_id`, then enqueued for the
+Recorded to `conversations`, deduplicated on `external_id`, where it waits for the
 agent. `200` once it is stored, including for a duplicate. `400` without an
 `external_id`, `401` for a wrong token, `500` when the write failed; any non-2xx
 makes Telegram redeliver the update.

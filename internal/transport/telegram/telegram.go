@@ -32,10 +32,6 @@ const maxBodyLength = 4096
 // maxResponse bounds how much of a service response is read.
 const maxResponse = 64 << 10
 
-// ErrReceiveNotImplemented is returned by Receive. Inbound messages arrive over
-// HTTP (Inbound) and are persisted directly to conversations, not streamed.
-var ErrReceiveNotImplemented = errors.New("telegram: receive is not implemented; inbound messages arrive over HTTP, not streamed")
-
 // Transport sends through one telegram-service, which knows the one chat (S1).
 type Transport struct {
 	baseURL string
@@ -58,14 +54,7 @@ func (t *Transport) Name() string { return Name }
 func (t *Transport) Capabilities() transport.Capabilities {
 	return transport.Capabilities{
 		SupportsActions: true,
-
-		// Nothing sets this true until T10. Telegram renders its buttons inside
-		// the chat message, not on the lock screen (D-006).
-		SupportsNativeNotificationActions: false,
-
-		SupportsRichText:       false,
-		SupportsMessageEditing: true,
-		MaxBodyLength:          maxBodyLength,
+		MaxBodyLength:   maxBodyLength,
 	}
 }
 
@@ -128,10 +117,4 @@ func (t *Transport) Send(ctx context.Context, msg transport.Outbound) (string, e
 		return "", errors.New("telegram: response carried no external_id")
 	}
 	return result.ExternalID, nil
-}
-
-// Receive is not implemented. Returning an error rather than an inert channel
-// means a caller finds out immediately. See ErrReceiveNotImplemented.
-func (t *Transport) Receive(ctx context.Context) (<-chan transport.IncomingMessage, error) {
-	return nil, ErrReceiveNotImplemented
 }

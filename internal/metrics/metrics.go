@@ -60,7 +60,6 @@ type Metrics struct {
 	digestRejected  prometheus.Counter
 
 	inboundAccepted *prometheus.CounterVec
-	inboundDropped  *prometheus.CounterVec
 
 	llmCalls   *prometheus.CounterVec
 	llmLatency *prometheus.HistogramVec
@@ -190,10 +189,6 @@ func New() *Metrics {
 			Name: "navi_inbound_messages_accepted_total",
 			Help: "Inbound messages recorded to conversations, by transport.",
 		}, []string{"transport"}),
-		inboundDropped: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "navi_inbound_messages_dropped_total",
-			Help: "Inbound messages rejected before being recorded, by reason.",
-		}, []string{"reason"}),
 		llmCalls: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "navi_llm_calls_total",
 			Help: "Model client calls, by task, tier and outcome.",
@@ -224,7 +219,6 @@ func New() *Metrics {
 		m.proposalsCapped,
 		m.proposalsAccepted,
 		m.inboundAccepted,
-		m.inboundDropped,
 		m.llmCalls,
 		m.llmLatency,
 	)
@@ -416,23 +410,10 @@ func (m *Metrics) IncInboundAccepted(transport string) {
 	m.inboundAccepted.WithLabelValues(transport).Inc()
 }
 
-// IncInboundDropped counts one inbound message rejected before it was
-// recorded — or, for "queue_full", recorded but never handed to the
-// agent. telegram-service exports the same series for the allowlist and
-// callback_decode drops it makes (D-026).
-func (m *Metrics) IncInboundDropped(reason string) {
-	m.inboundDropped.WithLabelValues(reason).Inc()
-}
-
-// RegisterInboundAccepted and RegisterInboundDropped create their child
-// series up front, on the same RegisterLoop/RegisterTransition argument: a
+// RegisterInboundAccepted creates its child series up front, on the same RegisterLoop/RegisterTransition argument: a
 // combination that has not happened yet should export a zero, not be absent.
 func (m *Metrics) RegisterInboundAccepted(transport string) {
 	m.inboundAccepted.WithLabelValues(transport)
-}
-
-func (m *Metrics) RegisterInboundDropped(reason string) {
-	m.inboundDropped.WithLabelValues(reason)
 }
 
 // IncLLMCall counts one model-client attempt, tagged with its outcome —

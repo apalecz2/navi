@@ -142,7 +142,7 @@ func (d *Digest) WithWeekday(w time.Weekday) *Digest {
 
 // Loop describes this loop to the supervisor.
 func (d *Digest) Loop() supervisor.Loop {
-	return supervisor.Loop{Name: Name, Interval: Interval, Tick: d.Tick}
+	return supervisor.Loop{Name: Name, Interval: Interval, Tick: d.Tick, MaxTick: composeBudget}
 }
 
 // Phase names what one Run pass did.

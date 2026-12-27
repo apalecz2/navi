@@ -153,8 +153,8 @@ that.
 ```
 for each active, non-archived item:
     begin
-    existing = occurrences where item_id = item.id and starts_at > now
-    eligible = existing minus anything inside a pause window
+    existing = occurrences where item_id = item.id, from 32 days ago onwards
+    eligible = existing minus snooze children, minus future rows inside a pause window
     wanted   = expand(item.schedule, from=now, to=now+30d, tz=resolve_tz(item),
                       already=eligible)
     for each slot in wanted:
@@ -190,14 +190,23 @@ Three invariants:
   only for slots that did not already exist, so re-running does not reshuffle
   times you have already seen on the calendar.
 
+The recent past is read because a reminder that already fired still fills its
+slot. A planner that saw only future rows would find this week empty the morning
+after its one reminder, and place another, every night. 32 days covers the
+longest period, a month. A snooze child fills no slot: its parent already does.
+
+A row moved on its own keeps the time the schedule gave it in
+`original_starts_at`, and is matched on that. Otherwise its old time would look
+empty and be filled again.
+
 What counts as a slot differs by kind, and that predicate is the whole of the
 third invariant:
 
 | Kind | A slot is | Filled when |
 |---|---|---|
-| `one_off`, `fixed` | the exact instant | a future row has that `starts_at` |
-| `windowed` | the local **date** | a future row falls on that date, at a time the current window still allows |
-| `fuzzy` | the local **period** | counted, not matched: a week needing three that holds two draws one more |
+| `one_off`, `fixed` | the exact instant | a row has that time, or was moved away from that local date |
+| `windowed` | the local **date** | a row falls on that date, at a time the current window still allows |
+| `fuzzy` | the local **period** | counted, not matched: a week needing three that holds two, fired or not, draws one more |
 
 The two drawn kinds match coarser than the instant deliberately. Matching on the
 instant would make every run a fresh draw, because a redrawn time never equals the
@@ -255,7 +264,8 @@ three and move on than to fail the whole item.
 
 A `fuzzy` weekly item created on a Thursday should not try to fit three
 occurrences into the remaining two days. Scale the count to the remaining fraction
-of the period, **rounding down, minimum one**. So Thursday creation of a
+of the period, **rounding down, minimum one**. Remaining is measured from when the
+item was created, not from now, so the target does not shrink as the week passes. So Thursday creation of a
 3-per-week item produces one occurrence for the current partial week and three for
 each full week after.
 
@@ -288,7 +298,8 @@ the device is. Correct for a standing call with someone in another country.
 is, read from `kv.current_tz`. Correct for stretching, meals, medication, and
 almost everything else. This is the default.
 
-`kv.current_tz` is updated by messaging the agent ("I'm in Lisbon this week").
+`kv.current_tz` is updated by messaging the agent ("I'm in Lisbon this week"),
+which calls `set_timezone`.
 Changing it triggers re-materialization of future pending occurrences for all
 floating items.
 

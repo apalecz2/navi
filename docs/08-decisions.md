@@ -213,6 +213,10 @@ carrying no `reconciled_at` is invisible to it no matter how old, which is how
 "not by the clock passing midnight" is enforced structurally rather than by a
 guard someone has to remember.
 
+**Amended.** The check-in asks about everything since yesterday's local midnight,
+not today's. A 22:00 reminder comes after a 21:00 check-in, and with a range of
+one day no check-in ever asked about it, so it could never become `missed`.
+
 Two consequences that were not obvious from the decision as written:
 
 - **"Awaiting" is not a status, it is a query.** No column was added for it. A

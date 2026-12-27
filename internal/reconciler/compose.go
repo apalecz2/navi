@@ -62,7 +62,7 @@ func NewModelComposer(client *model.Client, routing *model.Routing, personaPath 
 // did not do can, and the failure is invisible until it has already been sent.
 // G8's hard rule is repeated rather than assumed for the same reason the
 // vocabulary table is injected rather than trusted to be known.
-const composeSystemPrompt = `You are writing one short end-of-day check-in message for a single-user reminder app. The user has a few things from today that nobody has recorded an outcome for, and you are asking about them.
+const composeSystemPrompt = `You are writing one short end-of-day check-in message for a single-user reminder app. The user has a few things from today, or from late last night, that nobody has recorded an outcome for, and you are asking about them.
 
 Rules:
 - One message covering all of them. Never one message per item, and never a list with a line of commentary each.
@@ -92,7 +92,7 @@ func (c *ModelComposer) Compose(ctx context.Context, outstanding []store.Unrecon
 
 	messages := []model.Message{
 		{Role: model.RoleSystem, Content: c.systemPrompt()},
-		{Role: model.RoleUser, Content: "Outstanding today:\n- " + strings.Join(titles, "\n- ")},
+		{Role: model.RoleUser, Content: "Outstanding:\n- " + strings.Join(titles, "\n- ")},
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, composeBudget)

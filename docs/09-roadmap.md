@@ -287,8 +287,7 @@ check-in itself sitting one message above the reply in cross-turn history. If
 they are there the model has what it needs, and if they are not, nothing
 downstream would rescue it.
 
-`ReplyTo` is deliberately still unwired, and `transport.IncomingMessage.ReplyTo`
-is still populated by nobody. A Telegram swipe-reply and a plain typed message
+There is deliberately no `ReplyTo` on `transport.IncomingMessage`. A Telegram swipe-reply and a plain typed message
 take the identical path, because the awaiting window covers both. The only case
 `ReplyTo` would catch and the window would not is a reply arriving *after* grace
 expired — and by then the rows are `missed`, which is terminal, so it would not

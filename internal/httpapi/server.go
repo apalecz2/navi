@@ -54,15 +54,6 @@ type Store interface {
 	// CurrentTZ is read once per snooze, before the transaction opens, so the
 	// delta resolves against the zone the device is actually in (C6).
 	CurrentTZ(ctx context.Context) (string, bool, error)
-
-	// The three pause writes (I6). Item-scoped pausing re-materializes inside
-	// its own transaction, so it takes the same rematerialize callback
-	// UpdateItemAndMaterialize does; the global pair writes one kv row each and
-	// leaves the re-plan to the handler, which is where the materializer is.
-	PauseItemAndMaterialize(ctx context.Context, id string, until *time.Time, now time.Time,
-		rematerialize func(domain.Item, []domain.Occurrence) (store.Plan, error)) (domain.Item, store.Applied, error)
-	SetGlobalPauseUntil(ctx context.Context, until time.Time) error
-	ClearGlobalPause(ctx context.Context) error
 }
 
 // Mounter registers a group of routes on the mux. *web.App is the one
@@ -182,8 +173,11 @@ func New(cfg config.HTTP, log *slog.Logger, h *health.Registry, m *metrics.Metri
 	}
 
 	return &http.Server{
-		Addr:    cfg.Addr,
-		Handler: recoverPanic(log)(logRequests(log)(mux)),
+		Addr: cfg.Addr,
+		// The cross-origin check is what stops another website from making the
+		// browser pause everything: the Access cookie says who is asking, not
+		// which page did. Requests with no browser headers pass untouched.
+		Handler: recoverPanic(log)(logRequests(log)(http.NewCrossOriginProtection().Handler(mux))),
 
 		// A read header timeout is the one timeout that is always right to set:
 		// without it a stalled client holds a connection open indefinitely.

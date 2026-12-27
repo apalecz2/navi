@@ -41,6 +41,8 @@ sql:
       - "internal/store/migrations/0003_conversations_dedup.sql"
       - "internal/store/migrations/0005_goals.sql"
       - "internal/store/migrations/0008_message_basis.sql"
+      - "internal/store/migrations/0009_original_starts_at.sql"
+      - "internal/store/migrations/0010_conversation_handled_at.sql"
     queries: "internal/store/queries"
     gen:
       go:

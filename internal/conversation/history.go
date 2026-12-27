@@ -7,7 +7,6 @@ import (
 
 	"github.com/aidenpaleczny/navi/internal/domain"
 	"github.com/aidenpaleczny/navi/internal/model"
-	"github.com/aidenpaleczny/navi/internal/transport"
 )
 
 // historyLimit is A10's "roughly the last 20 messages" - a design fact, not a
@@ -26,27 +25,16 @@ const historyLimit = 20
 // point), so they never count against historyLimit and never appear in a
 // later turn's seeded history - only a turn's terminal outcome does.
 //
-// One wrinkle: in production telegram.Inbound already persists the inbound
-// message (for Telegram-redelivery dedup, internal/transport/telegram/
-// inbound.go) before Intake ever calls Handle, so the freshly loaded rows
-// can include the current turn's own copy as the newest entry. A completed
-// turn always ends in an assistant row (Handle's finish), so the only way
-// the newest row can be role-user with content matching in.Text is that it
-// is this turn's own just-persisted copy - never an earlier turn's. Drop it
-// here; Handle appends in.Text itself right after.
-func (l *Ladder) seedHistory(ctx context.Context, in transport.IncomingMessage) ([]model.Message, error) {
-	rows, err := l.store.ListRecentConversations(ctx, historyLimit+1)
+// The message being answered is not in it, and neither is one that arrived
+// since: both are still waiting, and the query leaves waiting messages out.
+// Handle appends the current one itself right after.
+func (l *Ladder) seedHistory(ctx context.Context) ([]model.Message, error) {
+	rows, err := l.store.ListConversationHistory(ctx, historyLimit)
 	if err != nil {
 		return nil, fmt.Errorf("conversation: load history: %w", err)
 	}
-	if len(rows) > 0 && rows[0].Role == domain.RoleUser && rows[0].Content == in.Text {
-		rows = rows[1:]
-	}
-	if len(rows) > historyLimit {
-		rows = rows[:historyLimit]
-	}
 
-	// The trim above can land inside a tool-call pair: persistToolRung
+	// The limit can land inside a tool-call pair: persistToolRung
 	// always writes the assistant tool-call row before its tool-result row,
 	// so the tool row is the newer of the two, and if the cut falls between
 	// them the surviving oldest row is a tool-result message with no

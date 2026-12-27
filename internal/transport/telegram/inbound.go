@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/aidenpaleczny/navi/internal/domain"
-	"github.com/aidenpaleczny/navi/internal/transport"
 )
 
 // maxMessageBytes bounds the body a forwarded message is allowed to carry.
@@ -23,34 +22,24 @@ type ConversationStore interface {
 	CreateConversation(ctx context.Context, n domain.NewConversation) (domain.Conversation, bool, error)
 }
 
-// Dispatcher hands an accepted inbound message to whatever processes it
-// next — internal/conversation.Intake. Enqueue must not block: Telegram is
-// waiting on the other side of the service, so it reports whether the message
-// was accepted rather than waiting for room.
-type Dispatcher interface {
-	Enqueue(msg transport.IncomingMessage) bool
-}
-
 // Metrics is this handler's slice of the registry.
 type Metrics interface {
 	IncInboundAccepted(transport string)
-	IncInboundDropped(reason string)
 }
 
 // Inbound is POST /internal/messages: a chat message forwarded by
 // telegram-service, which has already checked Telegram's webhook secret and the
 // sender allowlist (D8). The bearer token is what proves it came from there.
 type Inbound struct {
-	token      string
-	store      ConversationStore
-	dispatcher Dispatcher
-	metrics    Metrics
-	log        *slog.Logger
+	token   string
+	store   ConversationStore
+	metrics Metrics
+	log     *slog.Logger
 }
 
 // NewInbound returns the handler for CHAT_TRANSPORT=telegram.
-func NewInbound(token string, store ConversationStore, dispatcher Dispatcher, m Metrics, log *slog.Logger) *Inbound {
-	return &Inbound{token: token, store: store, dispatcher: dispatcher, metrics: m, log: log}
+func NewInbound(token string, store ConversationStore, m Metrics, log *slog.Logger) *Inbound {
+	return &Inbound{token: token, store: store, metrics: m, log: log}
 }
 
 // forwarded is what the service sends. ExternalID is Telegram's update id.
@@ -61,7 +50,8 @@ type forwarded struct {
 	ReceivedAt time.Time `json:"received_at"`
 }
 
-// ServeHTTP records the message and hands it to the agent. Any non-2xx makes the
+// ServeHTTP records the message, which is also what queues it: the conversation
+// loop works through recorded messages nothing has handled yet. Any non-2xx makes the
 // service fail Telegram's delivery, so Telegram sends the update again.
 func (h *Inbound) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -92,19 +82,10 @@ func (h *Inbound) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Only a genuinely new message is handed off — never a redelivery that hit
-	// the dedup path, which would otherwise process the same request twice.
+	// A redelivery that hit the dedup path is the same row, so it is neither
+	// counted nor handled twice.
 	if inserted {
 		h.metrics.IncInboundAccepted(Name)
-		if !h.dispatcher.Enqueue(transport.IncomingMessage{
-			SenderID:   msg.SenderID,
-			Text:       msg.Text,
-			Transport:  Name,
-			ExternalID: msg.ExternalID,
-			ReceivedAt: msg.ReceivedAt,
-		}) {
-			h.metrics.IncInboundDropped("queue_full")
-		}
 	}
 	w.WriteHeader(http.StatusOK)
 }

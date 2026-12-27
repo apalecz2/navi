@@ -63,6 +63,9 @@ type Result struct {
 	// column on anything.
 	PausedUntil *string `json:"paused_until,omitempty"`
 
+	// Timezone is the zone set_timezone just recorded.
+	Timezone string `json:"timezone,omitempty"`
+
 	// Goal tools (P3.5). Goal and GoalProgress are set by create_goal and
 	// update_goal; Goals by list_goals; GoalUpdate by log_goal_progress. The
 	// progress on all of them is store.GoalProgress, computed fresh from chains

@@ -156,6 +156,9 @@ schedule and not allowed to act on them. An assistant that silently moves a
 reminder because it inferred you would prefer 08:00 is a trust-destroying bug that
 presents itself as a feature.
 
+**`set_timezone` takes one IANA name** and re-plans every item. Floating items keep
+their wall clock in the new place, fixed ones do not move.
+
 **`log_goal_progress` is a conversational turn, not a resolution (P3.5).** It
 requires at least one of `progress_pct` or `note` and writes an append-only
 `goal_updates` row rather than going through `bulk_resolve` or the status
@@ -267,6 +270,7 @@ per person. Callers should not know which it is.
 - **Confirm before deleting.** Never on the first turn.
 - **Prefer `bulk_resolve` for any message containing more than one completion.**
 - **Prefer `pause` over multiple skips** when the user indicates absence.
+- **Call `set_timezone`** when the user says they are somewhere else, or back home.
 - **Use `propose_change` to suggest, never `update_item` to impose.**
 - **Call `request_escalation`** when the request is ambiguous, spans multiple
   items in a way that is hard to disentangle, or references something unresolvable.
@@ -522,8 +526,8 @@ their next call.
 
 ## Reconciler composer
 
-Runs at the configured local time. Gathers everything unresolved for the day,
-covering both silent items and `at_time` items that were notified and ignored, and
+Runs at the configured local time. Gathers everything unresolved since yesterday
+that no check-in has asked about, covering both silent items and `at_time` items that were notified and ignored, and
 composes one message.
 
 ```

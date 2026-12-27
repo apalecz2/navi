@@ -168,7 +168,7 @@ func reportStatsView(ctx context.Context, st *store.Store, tools *agent.Tools, s
 		if err != nil {
 			return err
 		}
-		said := conversation.Confirmation("get_stats", res)
+		said := conversation.Confirmation("get_stats", res, time.UTC)
 		s := res.Stats
 		ok := true
 		if s.CompletionRate != nil {
@@ -208,7 +208,7 @@ func reportStatsView(ctx context.Context, st *store.Store, tools *agent.Tools, s
 		return err
 	}
 	row := res.Stats.Items[0]
-	said := conversation.Confirmation("get_stats", res)
+	said := conversation.Confirmation("get_stats", res, time.UTC)
 	fmt.Printf("  A streak reads %q on the page and in the chat, with no 'days' or 'weekdays'  %s\n",
 		stats.StreakPhrase(row.CurrentStreak, row.LongestStreak),
 		verdict(row.CurrentStreak == 2 && row.LongestStreak == 4 &&

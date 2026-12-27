@@ -350,16 +350,14 @@ func handlePause(ctx context.Context, t *Tools, raw json.RawMessage) (Result, er
 	// The date resolves in the device zone rather than the item's, on the same
 	// argument the check-in's clock does: "until Monday" is a statement about
 	// where the user will be, not about where a reminder is anchored.
-	zones := schedule.Zones{Fallback: t.defaultTZ}
-	if name, ok, err := t.store.CurrentTZ(ctx); err == nil && ok {
-		if loc, err := schedule.LoadLocation(name); err == nil {
-			zones.Device = loc
-		}
+	loc, err := t.localZone(ctx)
+	if err != nil {
+		return Result{}, err
 	}
 
 	var until *time.Time
 	if args.Until != "" {
-		at, err := time.ParseInLocation(domain.DateLayout, args.Until, zones.Local())
+		at, err := time.ParseInLocation(domain.DateLayout, args.Until, loc)
 		if err != nil {
 			return Result{}, domain.Invalid("pause_until_format", "until",
 				"until %q is not a date like 2006-01-02", args.Until)
@@ -390,6 +388,31 @@ func handlePause(ctx context.Context, t *Tools, raw json.RawMessage) (Result, er
 		return Result{}, err
 	}
 	return Result{Item: &paused, PausedUntil: formatTimePtr(paused.PausedUntil), Applied: applied}, nil
+}
+
+// handleSetTimezone records where the person is and re-plans, so every floating
+// item keeps its wall clock in the new place. Items in tz_mode fixed do not move.
+//
+// The kv write goes first because the re-plan reads it, as in PauseAll. An item
+// that cannot be planned is logged by All and does not undo the change: the zone
+// is recorded, and the rest of the calendar follows it.
+func handleSetTimezone(ctx context.Context, t *Tools, raw json.RawMessage) (Result, error) {
+	args, err := decode[SetTimezoneArgs](raw)
+	if err != nil {
+		return Result{}, err
+	}
+	loc, err := schedule.LoadLocation(args.TZ)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := t.store.SetCurrentTZ(ctx, loc.String()); err != nil {
+		return Result{}, err
+	}
+	res, err := t.mat.All(ctx)
+	if err != nil && res.Failed == 0 {
+		return Result{}, err
+	}
+	return Result{Timezone: loc.String(), Applied: res.Applied}, nil
 }
 
 // formatTimePtr renders an optional instant through domain.FormatTime, keeping

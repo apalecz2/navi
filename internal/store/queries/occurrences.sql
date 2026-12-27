@@ -16,10 +16,15 @@ SELECT * FROM occurrences
 WHERE item_id = ?
 ORDER BY starts_at, id;
 
--- name: ListFutureOccurrencesForItem :many
+-- ListOccurrencesToPlan is what the materializer plans against: an item's future
+-- rows plus the recent past, because a reminder that already fired this week
+-- still counts towards "three times a week". original_starts_at is there for a
+-- row moved earlier than that, whose slot is still ahead.
+--
+-- name: ListOccurrencesToPlan :many
 SELECT * FROM occurrences
 WHERE item_id = ?
-  AND starts_at > ?
+  AND (starts_at >= ? OR original_starts_at >= ?)
 ORDER BY starts_at, id;
 
 -- name: DeleteFuturePendingOccurrence :execrows
@@ -42,7 +47,7 @@ WHERE id = ?
 --
 -- name: OverrideFuturePendingOccurrence :one
 UPDATE occurrences
-SET starts_at = ?, is_override = 1
+SET original_starts_at = starts_at, starts_at = ?, is_override = 1
 WHERE id = ?
   AND item_id = ?
   AND status = 'pending'
@@ -51,7 +56,7 @@ WHERE id = ?
 RETURNING id, item_id, starts_at, ends_at, status, is_override, parent_occurrence_id,
     snooze_depth, notified_at, reconciled_at, resolved_at, resolution_note,
     resolution_source, message_text, message_model, message_generated_at,
-    generation_attempts, generation_pass, created_at, message_basis;
+    generation_attempts, generation_pass, created_at, message_basis, original_starts_at;
 
 -- name: CountPendingOverdue :one
 SELECT count(*) FROM occurrences o
@@ -129,7 +134,7 @@ WHERE id = ?
 SELECT id, item_id, starts_at, ends_at, status, is_override, parent_occurrence_id,
     snooze_depth, notified_at, reconciled_at, resolved_at, resolution_note,
     resolution_source, message_text, message_model, message_generated_at,
-    generation_attempts, generation_pass, created_at, message_basis
+    generation_attempts, generation_pass, created_at, message_basis, original_starts_at
 FROM occurrences
 WHERE parent_occurrence_id = ?;
 
@@ -151,9 +156,10 @@ WHERE o.starts_at >= ?
 ORDER BY o.starts_at, o.id;
 
 -- ListUnreconciled is what the daily check-in asks about (K5): everything
--- still unresolved for the local day and never yet asked about, across every
--- item. The bounds are the day's local midnight and now, resolved in the
--- device zone, so an occurrence later today is future rather than outstanding.
+-- still unresolved since yesterday and never yet asked about, across every
+-- item. The bounds are yesterday's local midnight and now, resolved in the
+-- device zone. Yesterday is in it for what fired after yesterday's pass,
+-- and an occurrence later today is future rather than outstanding.
 --
 -- Deliberately no notify_policy filter, which is the one difference from
 -- ListDueOccurrences above. K5 wants silent items - which never pushed and

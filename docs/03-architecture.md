@@ -66,14 +66,14 @@ It cannot stop a reminder from firing.
 
 ## Processes
 
-One container, one static binary, several goroutines. There is no queue, no worker
+One container, one static binary, several goroutines. There is no queue service, no worker
 pool, and no second replica, because a single user generates a few hundred writes
 a day and every added moving part is another thing that can silently stop.
 
 | Task | Interval | Responsibility |
 |---|---|---|
 | **HTTP API** | n/a | REST endpoints, action callbacks, `.ics` feed, static web app |
-| **Inbound adapter** | polling or webhook | Normalizes incoming messages, hands them to the agent |
+| **Inbound adapter** | polling or webhook | Records incoming messages in `conversations`; the agent works through the ones with no `handled_at`, so a restart loses none |
 | **Materializer** | nightly, plus on demand | Expands item schedules into occurrence rows 30 days ahead |
 | **Scheduler** | 30s | Claims due occurrences, sends notifications, marks `notified` |
 | **Copywriter** | 60s | Generates occurrence message text on a two-pass schedule |
@@ -92,6 +92,7 @@ type Loop struct {
     Name     string
     Interval time.Duration
     Tick     func(context.Context) error
+    MaxTick  time.Duration // how long one tick may run before /healthz calls it stalled
 }
 
 func (s *Supervisor) run(ctx context.Context, l Loop) {
@@ -222,11 +223,6 @@ type Transport interface {
 
     // Send returns the transport's own message id.
     Send(ctx context.Context, msg Outbound) (externalID string, err error)
-
-    // Receive streams inbound messages until ctx is cancelled. Transports that
-    // poll and transports that are fed by a webhook both satisfy this; the
-    // difference is confined to the adapter.
-    Receive(ctx context.Context) (<-chan IncomingMessage, error)
 }
 
 type Outbound struct {
@@ -235,15 +231,11 @@ type Outbound struct {
     Actions   []Action
     SubjectID string // what the Actions act on; an occurrence id today
     Priority  Priority
-    ThreadRef string
 }
 
 type Capabilities struct {
-    SupportsActions                   bool
-    SupportsNativeNotificationActions bool
-    SupportsRichText                  bool
-    SupportsMessageEditing            bool
-    MaxBodyLength                     int
+    SupportsActions bool
+    MaxBodyLength   int
 }
 
 type Action struct {
@@ -253,17 +245,17 @@ type Action struct {
 }
 
 type IncomingMessage struct {
-    SenderID   string
-    Text       string
-    Transport  string
-    ExternalID string
-    ReplyTo    string
-    ReceivedAt time.Time
+    ConversationID string // the conversations row it was recorded as
+    SenderID       string
+    Text           string
+    Transport      string
+    ExternalID     string
+    ReceivedAt     time.Time
 }
 ```
 
 `Send` takes a struct rather than a parameter list because Go has no default
-arguments and most calls set two of the five fields. The zero values are the
+arguments and most calls set two of the fields. The zero values are the
 defaults.
 
 An `Action` names what it does and nothing about how it travels. *How* an action
@@ -276,19 +268,11 @@ the shared vocabulary and made every caller responsible for signing.
 
 `SubjectID` is how the action id gets something to act on. An `Action` says what
 it does, and the occurrence it does it to has to travel somewhere: `Arg` is
-spoken for by the snooze delta and `ThreadRef` means a thread, so neither can
-carry it. It is empty on a message with nothing resolvable behind it — a
+spoken for by the snooze delta. It is empty on a message with nothing resolvable behind it — a
 conversational reply — and an adapter renders no actions in that case even if
 `Actions` is non-empty, which is what keeps a reply keyboard-free with no branch
 on why it was sent. The vocabulary does not say the value is an occurrence id,
 because a transport that can only carry a URL signs it into one instead.
-
-`SupportsMessageEditing` is what N6's fallback branches on. The outcome of a tap
-is folded into the message the button was attached to rather than pushed after
-it, so a resolved reminder leaves one message in the chat instead of two; a
-transport that cannot edit sends the short confirmation. That is a capability
-question and never a name question (T5), which is why it is a flag rather than an
-`if` inside one adapter.
 
 Callers branch on `capabilities`, never on `name`. A transport without action
 support renders a numbered plain-text list that the agent parses from the reply,
@@ -476,7 +460,7 @@ Exported on `/metrics` in Prometheus format, scraped locally, rendered in Grafan
 | `navi_copywriter_fallback_total` | counter | How often reminders actually go out as plain titles |
 | `navi_materializer_horizon_days` | gauge | Catches a thinning horizon before the sweeper does |
 | `navi_inbound_messages_accepted_total{transport}` | counter | Messages actually recorded to conversations — not webhook calls, so a Telegram retry that hit the dedup path does not inflate this |
-| `navi_inbound_messages_dropped_total{reason}` | counter | `queue_full` from navi; `allowlist` (D8) and `callback_decode` from telegram-service |
+| `navi_inbound_messages_dropped_total{reason}` | counter | Exported by telegram-service: `allowlist` (D8) and `callback_decode`. Navi drops nothing it has accepted |
 
 The `llm_calls` table and the model metrics overlap deliberately. The table is the
 90-day analytical record you write SQL against; the metrics are the live series

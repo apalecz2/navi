@@ -136,6 +136,12 @@ type PauseArgs struct {
 	ItemID *string `json:"item_id,omitempty"`
 }
 
+// SetTimezoneArgs is set_timezone's arguments: an IANA location, which is what
+// the model turns "I'm in Lisbon this week" into.
+type SetTimezoneArgs struct {
+	TZ string `json:"tz" jsonschema:"required"`
+}
+
 // The four goal tool argument structs (P3.5, docs/06-agent-spec.md#tool-catalog,
 // docs/11-goals-spec.md). Same three validation layers and same registry as the
 // P1 tools; nothing in the escalation ladder changes to admit them.

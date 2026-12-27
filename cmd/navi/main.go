@@ -201,7 +201,6 @@ func run() error {
 		// never seen a message should read as "no data yet" and not be
 		// missing from the series entirely.
 		m.RegisterInboundAccepted(telegram.Name)
-		m.RegisterInboundDropped("queue_full")
 	}
 
 	// Loops run under their own context so shutdown can drain HTTP first and
@@ -468,7 +467,7 @@ func chatTransport(name string, tg config.Telegram,
 		ladder := conversation.New(client, tools, routing, st, table, personaPath, defaultTZ, chatSender)
 		intake := conversation.NewIntake(ladder)
 
-		inbound := telegram.NewInbound(tg.ServiceToken, st, intake, m, log.With("transport", telegram.Name))
+		inbound := telegram.NewInbound(tg.ServiceToken, st, m, log.With("transport", telegram.Name))
 		return inbound, intake, nil
 	default:
 		return nil, nil, fmt.Errorf("config: CHAT_TRANSPORT %q is not a known adapter", name)

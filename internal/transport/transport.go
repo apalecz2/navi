@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-// Transport is one adapter: an outbound half, an inbound half, and an honest
+// Transport is one adapter: the outbound half, and an honest
 // description of what it can do.
 type Transport interface {
 	Name() string
@@ -30,17 +30,12 @@ type Transport interface {
 
 	// Send returns the transport's own message id.
 	Send(ctx context.Context, msg Outbound) (externalID string, err error)
-
-	// Receive streams inbound messages until ctx is cancelled. Transports that
-	// poll and transports that are fed by a webhook both satisfy this; the
-	// difference is confined to the adapter.
-	Receive(ctx context.Context) (<-chan IncomingMessage, error)
 }
 
 // Outbound is one message to deliver.
 //
 // A struct rather than a parameter list because Go has no default arguments and
-// most calls set two of the five fields. The zero values are the defaults.
+// most calls set two of the fields. The zero values are the defaults.
 type Outbound struct {
 	// Recipient names who to deliver to. Empty means the adapter's own
 	// configured default recipient, which is the only case that exists today:
@@ -59,18 +54,13 @@ type Outbound struct {
 	// case even when Actions is non-empty — which is what keeps a conversational
 	// reply keyboard-free without anyone branching on why it was sent.
 	//
-	// An id has to travel somehow: Action.Arg is spoken for by the snooze delta
-	// and ThreadRef means a thread, so neither can carry it. What the id refers
-	// to is not this package's business. Today the scheduler puts an occurrence
+	// An id has to travel somehow, and Action.Arg is spoken for by the snooze
+	// delta. What the id refers to is not this package's business. Today the scheduler puts an occurrence
 	// id here and Telegram packs it into callback_data; a transport that can only
 	// carry a URL would sign it into one instead (T10).
 	SubjectID string
 
 	Priority Priority
-
-	// ThreadRef ties this message to an existing conversation where the
-	// transport has a notion of one.
-	ThreadRef string
 }
 
 // Capabilities is what an adapter can actually do. Every flag is answered
@@ -82,23 +72,6 @@ type Capabilities struct {
 	// tappable that gets back to this service. A transport that cannot renders a
 	// numbered plain-text list instead.
 	SupportsActions bool
-
-	// SupportsNativeNotificationActions reports whether those actions appear on
-	// the lock screen rather than inside a chat message. Nothing sets this true
-	// until T10, which may never be built — it is recorded here so the code that
-	// would have to change is already the code reading the flag.
-	SupportsNativeNotificationActions bool
-
-	SupportsRichText bool
-
-	// SupportsMessageEditing reports whether a message this adapter has already
-	// sent can be rewritten in place. N6 asks for the outcome of a tap to be
-	// folded into the original message rather than pushed after it, so a
-	// resolved reminder leaves one message in the chat instead of two; a
-	// transport that cannot sends the short confirmation instead. That fallback
-	// is a capability question rather than a name question (T5), which is why it
-	// is a flag here and not an if in the adapter.
-	SupportsMessageEditing bool
 
 	// MaxBodyLength is a limit in runes, zero meaning unlimited. Runes because
 	// this is the portable unit and the shared vocabulary has no business
@@ -131,13 +104,15 @@ const (
 )
 
 // IncomingMessage is an inbound message normalized out of whatever shape the
-// adapter received it in. Nothing consumes this until P1.
+// adapter received it in.
 type IncomingMessage struct {
+	// ConversationID is the conversations row the message was recorded as.
+	ConversationID string
+
 	SenderID   string
 	Text       string
 	Transport  string
 	ExternalID string
-	ReplyTo    string
 	ReceivedAt time.Time
 }
 

@@ -3,6 +3,7 @@ package conversation
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/aidenpaleczny/navi/internal/agent"
 	"github.com/aidenpaleczny/navi/internal/domain"
@@ -12,14 +13,16 @@ import (
 
 // buildConfirmation renders a plain-language reply naming up to the next
 // three concrete timestamps and every inferred parameter (A5) straight from
-// agent.Result - NextOccurrences is already domain.FormatTime'd and Inferred
-// is resolveSchedule's own return value, so neither costs a second model
-// call. toolName picks the shape.
+// agent.Result, so it costs no second model call. toolName picks the shape, and
+// loc is the person's clock, which every time in the reply is shown on.
+//
 // Confirmation is the text a tool result becomes. It exists so cmd/naviseed can
 // hold the page's wording against the agent's; the ladder calls buildConfirmation.
-func Confirmation(toolName string, res agent.Result) string { return buildConfirmation(toolName, res) }
+func Confirmation(toolName string, res agent.Result, loc *time.Location) string {
+	return buildConfirmation(toolName, res, loc)
+}
 
-func buildConfirmation(toolName string, res agent.Result) string {
+func buildConfirmation(toolName string, res agent.Result, loc *time.Location) string {
 	switch toolName {
 	case "list_items":
 		return renderItemList(res.Items)
@@ -28,7 +31,9 @@ func buildConfirmation(toolName string, res agent.Result) string {
 	case "bulk_resolve":
 		return renderResolutions(res.Resolutions)
 	case "pause":
-		return renderPauseConfirmation(res.Item, res.PausedUntil)
+		return renderPauseConfirmation(res.Item, res.PausedUntil, loc)
+	case "set_timezone":
+		return fmt.Sprintf("You're on %s time now. Reminders that follow you have moved to it.", res.Timezone)
 	case "create_goal", "update_goal":
 		return renderGoalConfirmation(toolName, res.Goal, res.GoalProgress)
 	case "propose_change":
@@ -40,7 +45,7 @@ func buildConfirmation(toolName string, res agent.Result) string {
 	case "log_goal_progress":
 		return renderGoalProgressLogged(res.Goal, res.GoalUpdate, res.GoalProgress)
 	default: // create_item, update_item
-		return renderNextOccurrences(res.Item, res.NextOccurrences, res.Inferred)
+		return renderNextOccurrences(res.Item, res.NextOccurrences, res.Inferred, loc)
 	}
 }
 
@@ -135,7 +140,7 @@ func resolutionVerb(status string) string {
 // Named at length to keep it distinct from Ladder.renderPause in prompt.go,
 // which renders the standing pause state into the prompt rather than confirming
 // a change to it.
-func renderPauseConfirmation(item *domain.Item, until *string) string {
+func renderPauseConfirmation(item *domain.Item, until *string, loc *time.Location) string {
 	scope := "Everything"
 	if item != nil {
 		scope = fmt.Sprintf("%q", item.Title)
@@ -143,7 +148,7 @@ func renderPauseConfirmation(item *domain.Item, until *string) string {
 	if until == nil {
 		return fmt.Sprintf("%s is running normally again.", scope)
 	}
-	return fmt.Sprintf("%s is paused until %s. Nothing will fire or be checked up on until then.", scope, *until)
+	return fmt.Sprintf("%s is paused until %s. Nothing will fire or be checked up on until then.", scope, localTime(*until, loc))
 }
 
 // joinAnd is joinOxford's "and" twin - a list of things that were all done,
@@ -190,7 +195,7 @@ func renderItemList(items []domain.Item) string {
 // every inferred parameter (A5: "a default applied silently is a wrong
 // schedule nobody has a reason to look at") and the next concrete
 // timestamps.
-func renderNextOccurrences(item *domain.Item, occs []agent.Occurrence, inferred []schedule.Inference) string {
+func renderNextOccurrences(item *domain.Item, occs []agent.Occurrence, inferred []schedule.Inference, loc *time.Location) string {
 	name := itemTitle(item)
 	clause := ""
 	if desc := schedule.Describe(inferred); desc != "" {
@@ -199,15 +204,25 @@ func renderNextOccurrences(item *domain.Item, occs []agent.Occurrence, inferred 
 	if len(occs) == 0 {
 		return fmt.Sprintf("Done - %q is set.%s No upcoming occurrences to show yet.", name, clause)
 	}
-	return fmt.Sprintf("Done - %q is set.%s Next: %s.", name, clause, formatTimestamps(occs))
+	return fmt.Sprintf("Done - %q is set.%s Next: %s.", name, clause, formatTimestamps(occs, loc))
 }
 
-func formatTimestamps(occs []agent.Occurrence) string {
+// localTime renders a stored timestamp on the person's clock. One that does not
+// parse is shown as it is rather than hidden.
+func localTime(stored string, loc *time.Location) string {
+	at, err := domain.ParseTime(stored)
+	if err != nil {
+		return stored
+	}
+	return at.In(loc).Format("Mon 2 Jan, 15:04")
+}
+
+func formatTimestamps(occs []agent.Occurrence, loc *time.Location) string {
 	texts := make([]string, len(occs))
 	for i, o := range occs {
-		texts[i] = o.StartsAt
+		texts[i] = localTime(o.StartsAt, loc)
 	}
-	return strings.Join(texts, ", ")
+	return strings.Join(texts, "; ")
 }
 
 // renderGoalConfirmation confirms a create_goal or update_goal write in plain

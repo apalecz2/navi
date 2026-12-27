@@ -89,10 +89,8 @@ type Store interface {
 
 // Notifier is the outbound half of a transport and nothing else.
 //
-// Deliberately not transport.Transport: omitting Receive makes it a compile-time
-// fact that the firing path cannot read messages, in the same way that this
-// package's import block makes it a compile-time fact that it cannot reach a
-// model. Same shape as sweeper.Store and httpapi.Store.
+// Declared here rather than taken as transport.Transport, so what the firing path
+// can reach is written down next to it. Same shape as sweeper.Store and httpapi.Store.
 type Notifier interface {
 	Name() string
 	Capabilities() transport.Capabilities

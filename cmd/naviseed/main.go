@@ -60,7 +60,14 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	if failed > 0 {
+		fmt.Fprintf(os.Stderr, "naviseed: %d check(s) FAILED\n", failed)
+		os.Exit(1)
+	}
 }
+
+// failed counts the checks verdict has reported as failed, for the exit code.
+var failed int
 
 func run() error {
 	cfg, err := config.Load()
@@ -789,7 +796,9 @@ func reportMaterialization(ctx context.Context, st *store.Store, defaultTZ *time
 // they come back when it is lifted, which is what says the pause suppressed them
 // rather than corrupting the schedule.
 func reportPause(ctx context.Context, st *store.Store, mat *materializer.Materializer, item domain.Item) error {
-	until := time.Now().Add(72 * time.Hour)
+	// Two weeks, so the window holds a whole one: the times are redrawn when the
+	// pause lifts, and a shorter window can come back empty by chance.
+	until := time.Now().Add(14 * 24 * time.Hour)
 
 	before, err := countBetween(ctx, st, item, time.Now(), until)
 	if err != nil {
@@ -1109,6 +1118,7 @@ func verdict(ok bool) string {
 	if ok {
 		return "ok"
 	}
+	failed++
 	return "FAILED"
 }
 
@@ -1253,6 +1263,10 @@ func reportConversations(ctx context.Context, st *store.Store, log *slog.Logger)
 	if err != nil {
 		return err
 	}
+	// Not a message for the agent, and reportInbound asks what is waiting.
+	if err := st.MarkMessageHandled(ctx, first.ID, time.Now()); err != nil {
+		return err
+	}
 	fmt.Printf("  create                          inserted=%v id=%s  %s\n",
 		inserted, first.ID, verdict(inserted))
 
@@ -1282,41 +1296,19 @@ func reportConversations(ctx context.Context, st *store.Store, log *slog.Logger)
 	return reportInbound(ctx, st, log)
 }
 
-// fakeDispatcher stands in for internal/conversation.Intake: it satisfies
-// telegram.Dispatcher without pulling a model client or an escalation
-// ladder into an inbound-only check. full simulates a saturated intake
-// buffer — Enqueue always returns false — without needing to actually fill
-// one.
-type fakeDispatcher struct {
-	full  bool
-	calls []transport.IncomingMessage
-}
-
-func (d *fakeDispatcher) Enqueue(msg transport.IncomingMessage) bool {
-	if d.full {
-		return false
-	}
-	d.calls = append(d.calls, msg)
-	return true
-}
-
 // reportInbound drives POST /internal/messages through the real mux, handler and
-// store. It proves token rejection, acceptance and dedup, that an accepted message
-// is handed to the Dispatcher exactly once — never on a redelivery — and that a
-// saturated dispatcher still acknowledges the message while counting the drop.
+// store. It proves token rejection, acceptance and dedup, and that an accepted
+// message is waiting for the agent exactly once - never again on a redelivery.
 func reportInbound(ctx context.Context, st *store.Store, log *slog.Logger) error {
 	fmt.Printf("\ninbound  POST /internal/messages\n")
 
 	const token = "naviseed-service-token"
 	m := metrics.New()
 	m.RegisterInboundAccepted(telegram.Name)
-	m.RegisterInboundDropped("queue_full")
 
-	route := func(d telegram.Dispatcher) http.Handler {
-		return httpapi.New(config.HTTP{Addr: ":0"}, log.With("component", "httpapi"),
-			health.New(), m, st, nil, time.Time{}, time.UTC,
-			telegram.NewInbound(token, st, d, m, log.With("component", "inbound")), nil, nil).Handler
-	}
+	h := httpapi.New(config.HTTP{Addr: ":0"}, log.With("component", "httpapi"),
+		health.New(), m, st, nil, time.Time{}, time.UTC,
+		telegram.NewInbound(token, st, m, log.With("component", "inbound")), nil, nil).Handler
 	post := func(handler http.Handler, bearer, id, text string) *httptest.ResponseRecorder {
 		body, _ := json.Marshal(map[string]any{
 			"sender_id": "111", "text": text, "transport": "telegram",
@@ -1333,8 +1325,10 @@ func reportInbound(ctx context.Context, st *store.Store, log *slog.Logger) error
 		return err == nil
 	}
 
-	disp := &fakeDispatcher{}
-	h := route(disp)
+	waiting := func() (domain.Conversation, bool) {
+		conv, ok, err := st.NextWaitingMessage(ctx)
+		return conv, ok && err == nil
+	}
 
 	for _, bearer := range []string{"wrong", ""} {
 		rec := post(h, bearer, "9001", "hi")
@@ -1342,34 +1336,33 @@ func reportInbound(ctx context.Context, st *store.Store, log *slog.Logger) error
 			verdict(rec.Code == http.StatusUnauthorized && !stored("9001")))
 	}
 	noID := post(h, token, "", "hi")
+	_, anyWaiting := waiting()
 	fmt.Printf("  no external_id          status %d  %s\n", noID.Code,
-		verdict(noID.Code == http.StatusBadRequest && len(disp.calls) == 0))
+		verdict(noID.Code == http.StatusBadRequest && !anyWaiting))
 
 	accepted := post(h, token, "9003", "naviseed inbound probe")
 	row, err := st.GetConversationByExternalID(ctx, telegram.Name, "9003")
 	if err != nil {
 		return err
 	}
-	dispatched := len(disp.calls) == 1 && disp.calls[0].Text == "naviseed inbound probe"
-	fmt.Printf("  accepted                status %d  content %q  dispatched %v  %s\n",
-		accepted.Code, row.Content, dispatched,
-		verdict(accepted.Code == http.StatusOK && row.Content == "naviseed inbound probe" && dispatched))
+	next, ok := waiting()
+	queued := ok && next.ID == row.ID
+	fmt.Printf("  accepted                status %d  content %q  waiting %v  %s\n",
+		accepted.Code, row.Content, queued,
+		verdict(accepted.Code == http.StatusOK && row.Content == "naviseed inbound probe" && queued))
 
+	if err := st.MarkMessageHandled(ctx, row.ID, time.Now()); err != nil {
+		return err
+	}
 	redelivered := post(h, token, "9003", "naviseed inbound probe, redelivered")
 	again, err := st.GetConversationByExternalID(ctx, telegram.Name, "9003")
 	if err != nil {
 		return err
 	}
-	fmt.Printf("  duplicate external_id   status %d  same row %v, content unchanged %v, not re-dispatched %v  %s\n",
-		redelivered.Code, again.ID == row.ID, again.Content == row.Content, len(disp.calls) == 1,
-		verdict(redelivered.Code == http.StatusOK && again.ID == row.ID && again.Content == row.Content && len(disp.calls) == 1))
-
-	fullResp := post(route(&fakeDispatcher{full: true}), token, "9004", "queue full probe")
-	metricsRec := httptest.NewRecorder()
-	m.Handler().ServeHTTP(metricsRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	queueFullCounted := strings.Contains(metricsRec.Body.String(), `navi_inbound_messages_dropped_total{reason="queue_full"} 1`)
-	fmt.Printf("  dispatcher queue full   status %d  drop counted %v  %s\n",
-		fullResp.Code, queueFullCounted, verdict(fullResp.Code == http.StatusOK && queueFullCounted))
+	_, requeued := waiting()
+	fmt.Printf("  duplicate external_id   status %d  same row %v, content unchanged %v, not queued again %v  %s\n",
+		redelivered.Code, again.ID == row.ID, again.Content == row.Content, !requeued,
+		verdict(redelivered.Code == http.StatusOK && again.ID == row.ID && again.Content == row.Content && !requeued))
 
 	return nil
 }
@@ -4326,7 +4319,7 @@ func (r wireRequest) systemContent() string {
 }
 
 // countUserContent counts how many messages carry role "user" and exactly
-// this content - seedHistory's drop-the-duplicate rule should always leave
+// this content - seedHistory leaves waiting messages out, so there should be
 // exactly one, never zero (dropped for good) and never two (never deduped).
 func (r wireRequest) countUserContent(text string) int {
 	n := 0
@@ -4423,7 +4416,8 @@ func reportConversationLadder(ctx context.Context, st *store.Store, table *defau
 	// (done-when #6: one turn produces user, assistant, and tool rows).
 	{
 		userMsg := "Remind me to take vitamins daily at 9am"
-		if _, _, err := st.CreateConversation(ctx, domain.NewConversation{Role: domain.RoleUser, Content: userMsg}); err != nil {
+		row, _, err := st.CreateConversation(ctx, domain.NewConversation{Role: domain.RoleUser, Content: userMsg})
+		if err != nil {
 			return err
 		}
 
@@ -4432,7 +4426,7 @@ func reportConversationLadder(ctx context.Context, st *store.Store, table *defau
 		defer tier1.Close()
 		ladder, sender := newLadder(tier1, nil)
 
-		err := ladder.Handle(ctx, transport.IncomingMessage{SenderID: "111", Text: userMsg, Transport: telegram.Name})
+		err = ladder.Handle(ctx, transport.IncomingMessage{ConversationID: row.ID, SenderID: "111", Text: userMsg, Transport: telegram.Name})
 		if err != nil {
 			return err
 		}
@@ -4741,29 +4735,31 @@ func reportConversationLadder(ctx context.Context, st *store.Store, table *defau
 	// the first turn's user message forward, and the current turn's own
 	// message - already durably persisted before Handle runs, exactly as the
 	// webhook persists it - appears exactly once rather than being duplicated
-	// by seedHistory's own load (history.go's drop-the-duplicate rule).
+	// by seedHistory's own load, which leaves waiting messages out.
 	{
 		firstText := "remind me about the history carryover probe daily at 6am"
-		if _, _, err := st.CreateConversation(ctx, domain.NewConversation{Role: domain.RoleUser, Content: firstText}); err != nil {
+		firstRow, _, err := st.CreateConversation(ctx, domain.NewConversation{Role: domain.RoleUser, Content: firstText})
+		if err != nil {
 			return err
 		}
 		args := `{"title":"history carryover probe","schedule":{"kind":"fixed","rrule":"FREQ=DAILY","at":"06:00"}}`
 		tier1a := toolCallServer("create_item", args)
 		defer tier1a.Close()
 		ladderA, _ := newLadder(tier1a, nil)
-		if err := ladderA.Handle(ctx, transport.IncomingMessage{SenderID: "111", Text: firstText, Transport: telegram.Name}); err != nil {
+		if err := ladderA.Handle(ctx, transport.IncomingMessage{ConversationID: firstRow.ID, SenderID: "111", Text: firstText, Transport: telegram.Name}); err != nil {
 			return err
 		}
 
 		secondText := "what's on my list"
-		if _, _, err := st.CreateConversation(ctx, domain.NewConversation{Role: domain.RoleUser, Content: secondText}); err != nil {
+		secondRow, _, err := st.CreateConversation(ctx, domain.NewConversation{Role: domain.RoleUser, Content: secondText})
+		if err != nil {
 			return err
 		}
 		var captured []wireRequest
 		tier1b := capturingToolCallServer("list_items", `{}`, &captured)
 		defer tier1b.Close()
 		ladderB, _ := newLadder(tier1b, nil)
-		if err := ladderB.Handle(ctx, transport.IncomingMessage{SenderID: "111", Text: secondText, Transport: telegram.Name}); err != nil {
+		if err := ladderB.Handle(ctx, transport.IncomingMessage{ConversationID: secondRow.ID, SenderID: "111", Text: secondText, Transport: telegram.Name}); err != nil {
 			return err
 		}
 

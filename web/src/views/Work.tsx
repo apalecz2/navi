@@ -67,7 +67,7 @@ export function Burndown({ scope, wide }: { scope: string | null; wide?: boolean
   if (!raw) return <div className="skeleton" />
   // Start where the work did, not on weeks of nothing before it.
   const began = raw.findIndex((d) => d.total > 0)
-  const data = began > 0 ? raw.slice(Math.min(began, raw.length - 2)) : raw
+  const data = began > 0 ? raw.slice(began) : raw
   const say = (n: number) => (unit === 'minutes' ? dur(n) : String(n))
   const top = Math.max(1, ...data.map((d) => d.total))
   const W = 640, H = wide ? 220 : 170, L = 8, R = 46, T = 10, B = 22
@@ -77,13 +77,14 @@ export function Burndown({ scope, wide }: { scope: string | null; wide?: boolean
   const last = data.at(-1)
   const gone = data.length ? data[0].remaining + (last!.total - data[0].total) - last!.remaining : 0
   const pace = gone / Math.max(1, data.length - 1)
-  const eta = pace > 0 && last!.remaining > 0 ? addDays(s.today, Math.ceil(last!.remaining / pace)) : null
+  // A day or two is not a pace.
+  const eta = data.length > 3 && pace > 0 && last!.remaining > 0 ? addDays(s.today, Math.ceil(last!.remaining / pace)) : null
   return (
     <div className="burn nodrag">
       {wide && <div className="filters"><Segments label="Count" value={unit} set={setUnit} options={[['tasks', 'Tasks'], ['minutes', 'Estimates']]} /><Segments label="Weeks" value={weeks} set={setWeeks} options={[['2', '2 weeks'], ['4', '4 weeks'], ['12', '12 weeks']]} /></div>}
       {!last || !last.total ? <p className="dim">No tasks to count yet.</p> : <>
         <p>{last.remaining ? <><b>{say(last.remaining)}</b> left of {say(last.total)}{eta && `. At this pace, done around ${monthDay(eta)}`}</> : 'All done.'}</p>
-        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${say(last.remaining)} left of ${say(last.total)}`}>
+        {data.length < 2 ? <p className="dim">The chart starts tomorrow, when there are two days to draw.</p> : <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${say(last.remaining)} left of ${say(last.total)}`}>
           {[0, 0.5, 1].map((f) => <line key={f} x1={L} x2={W - R} y1={y(top * f)} y2={y(top * f)} className="grid" />)}
           <path d={`${line('remaining')}L${x(data.length - 1)} ${y(0)}L${x(0)} ${y(0)}Z`} className="area" />
           <path d={line('total')} className="total" /><path d={line('remaining')} className="left" />
@@ -92,7 +93,7 @@ export function Burndown({ scope, wide }: { scope: string | null; wide?: boolean
           {Math.abs(y(last.total) - y(last.remaining)) > 14 && <text x={W - R + 9} y={y(last.total) + 4} className="dim">All</text>}
           <text x={L} y={H - 5} className="dim">{monthDay(data[0].date)}</text><text x={W - R} y={H - 5} textAnchor="end" className="dim">Today</text>
           {data.map((d, i) => <rect key={d.date} x={x(i) - (W / data.length) / 2} y={0} width={W / data.length} height={H - B} fill="transparent" data-tip={`${monthDay(d.date)}: ${say(d.remaining)} left of ${say(d.total)}`} />)}
-        </svg>
+        </svg>}
         {wide && <details><summary>Show as a table</summary><table className="plain"><thead><tr><th>Day</th><th>Left</th><th>All</th></tr></thead><tbody>{data.map((d) => <tr key={d.date}><td>{monthDay(d.date)}</td><td>{say(d.remaining)}</td><td>{say(d.total)}</td></tr>)}</tbody></table></details>}
       </>}
     </div>

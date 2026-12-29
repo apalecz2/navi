@@ -63,7 +63,7 @@ function App() {
   if (!state) return <div className="boot">{error ? <><p>{error}</p><Button onClick={() => location.reload()}>Try again</Button></> : <span className="spinner" aria-label="Loading" />}</div>
   if (!state.settings.onboarded && path !== '/settings') return <><Welcome /><Toasts toasts={toasts} /></>
   const main = path.startsWith('/map') ? <MapPage id={path.slice(5) || null} /> : path === '/today' ? <Today /> : path === '/habits' ? <HabitsPage /> : path === '/board' ? <BoardPage /> : path === '/calendar' ? <CalendarPage />
-    : path === '/time' ? <TimePage /> : path === '/goals' ? <GoalsPage /> : path === '/review' ? <ReviewPage /> : path === '/settings' ? <SettingsPage /> : path.startsWith('/workout/') ? <WorkoutPage id={path.slice(9)} /> : path === '/' ? null : <div className="page"><h1>Nothing at this address</h1><Button onClick={() => go('/map')}>Go to the map</Button></div>
+    : path === '/time' ? <TimePage /> : path === '/goals' ? <GoalsPage /> : path === '/review' ? <ReviewPage /> : path === '/settings' ? <SettingsPage /> : path.startsWith('/workout/') ? <WorkoutPage id={path.slice(9)} /> : path === '/' ? null : <div className="page"><h1>Nothing at this address</h1><p><Button onClick={() => go('/map')}>Go to the map</Button></p></div>
   const nav = phone ? pages.filter(([p]) => phonePages.includes(p)).sort((a, b) => phonePages.indexOf(a[0]) - phonePages.indexOf(b[0])) : pages
   return (
     <div className={'app' + (q.get('o') ? ' withpanel' : '')}>

@@ -228,7 +228,7 @@ func (p Placement) object(title string) store.NewObject {
 }
 
 func cleanTitle(v string) (string, error) {
-	v = strings.TrimSpace(v)
+	v = domain.Tidy(v)
 	if v == "" {
 		return "", domain.Invalid("title_required", "title", "a title is required")
 	}
@@ -246,11 +246,14 @@ func (s *Service) CreateObject(ctx context.Context, typ, title string, target *s
 	if !slices.Contains(PlainTypes, typ) {
 		return store.Object{}, domain.Invalid("type_valid", "type", "type %q is not one of %s", typ, strings.Join(PlainTypes, ", "))
 	}
-	if typ == "area" || typ == "project" {
+	switch typ {
+	case "area", "project":
 		var err error
 		if title, err = cleanTitle(title); err != nil {
 			return store.Object{}, err
 		}
+	case "view", "shortcut":
+		title = domain.Tidy(title)
 	}
 	n := p.object(title)
 	n.Type, n.TargetID = typ, target
@@ -259,9 +262,13 @@ func (s *Service) CreateObject(ctx context.Context, typ, title string, target *s
 
 // PatchObjects changes place, title, nesting or look, as one undoable step.
 func (s *Service) PatchObjects(ctx context.Context, patches map[string]store.Fields, ret string) (store.Object, error) {
-	for _, f := range patches {
+	for id, f := range patches {
 		if t, ok := f["title"].(string); ok {
 			f["title"] = strings.TrimSpace(t)
+			// Labels are drawn as typed. Anything else is named.
+			if o, err := s.st.GetObject(ctx, id); err == nil && o.Type != "text" && o.Type != "shape" {
+				f["title"] = domain.Tidy(t)
+			}
 		}
 		if p, ok := f["props"]; ok {
 			b, err := json.Marshal(p)

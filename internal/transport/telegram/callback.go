@@ -166,6 +166,9 @@ type inlineButton struct {
 // adapter with no subject behind them, and this is what keeps those
 // keyboard-free without anyone asking why the message was sent.
 func keyboardFor(msg transport.Outbound) *inlineKeyboard {
+	if len(msg.Buttons) > 0 {
+		return rawKeyboard(msg.Buttons)
+	}
 	if msg.SubjectID == "" || len(msg.Actions) == 0 {
 		return nil
 	}
@@ -231,4 +234,18 @@ func snoozeKeyboard(occurrenceID string) *inlineKeyboard {
 	}}
 
 	return &inlineKeyboard{InlineKeyboard: [][]inlineButton{presets, back}}
+}
+
+func rawKeyboard(rows [][]transport.Button) *inlineKeyboard {
+	kb := &inlineKeyboard{InlineKeyboard: [][]inlineButton{}}
+	for _, row := range rows {
+		out := []inlineButton{}
+		for _, b := range row {
+			if len(b.Data) <= maxCallbackData {
+				out = append(out, inlineButton{Text: b.Label, CallbackData: b.Data})
+			}
+		}
+		kb.InlineKeyboard = append(kb.InlineKeyboard, out)
+	}
+	return kb
 }

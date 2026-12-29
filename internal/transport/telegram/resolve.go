@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/aidenpaleczny/navi/internal/domain"
@@ -48,6 +49,21 @@ func (h *Inbound) handleCallback(ctx context.Context, q *tgCallbackQuery) {
 		// Nothing is wired to resolve, so a tap is acknowledged and ignored the
 		// way every non-message update was before this session.
 		h.log.Debug("webhook: callback with no resolver wired")
+		return
+	}
+
+	if h.console != nil && !strings.HasPrefix(q.Data, codecVersion+":") {
+		r := h.console.Button(ctx, q.Data)
+		h.answer(ctx, q, callbackReply{toast: r.Toast})
+		if r.Body != "" && q.Message != nil {
+			apiCtx, cancel := h.apiContext(ctx)
+			defer cancel()
+			if err := h.api.EditMessageText(apiCtx, q.Message.MessageID, r.Body, rawKeyboard(r.Buttons)); err != nil {
+				// Tapping the same button twice sends an identical edit, which
+				// Telegram refuses; the tap itself was recorded either way.
+				h.log.Debug("telegram: edit message", "err", err)
+			}
+		}
 		return
 	}
 

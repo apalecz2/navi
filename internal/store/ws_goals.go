@@ -205,7 +205,9 @@ func (s *Store) SaveJSON(ctx context.Context, key string, v any) error {
 	if err != nil {
 		return fmt.Errorf("store: %s: %w", key, err)
 	}
-	s.rev.Add(1)
+	if key == SettingsKey {
+		s.rev.Add(1)
+	}
 	return s.setKV(ctx, key, string(b))
 }
 
@@ -254,6 +256,23 @@ func (s *Store) ForgetNudge(ctx context.Context, key string) error {
 		_, err := tx.ExecContext(ctx, `DELETE FROM nudges WHERE key = ?`, key)
 		return err
 	})
+}
+
+// LastActivity is the last time the owner themselves did anything: ticked,
+// logged, wrote or moved something, from any surface.
+func (s *Store) LastActivity(ctx context.Context) (time.Time, bool, error) {
+	var v *string
+	err := s.reader.QueryRowContext(ctx, `SELECT max(at) FROM (
+  SELECT max(at) AS at FROM object_events WHERE source NOT IN ('system','coach')
+  UNION ALL SELECT max(at) FROM occurrence_corrections WHERE source NOT IN ('system','coach')
+  UNION ALL SELECT max(resolved_at) FROM occurrences WHERE resolution_source IN ('notification','web','agent')
+  UNION ALL SELECT max(created_at) FROM time_entries
+  UNION ALL SELECT max(at) FROM step_logs)`).Scan(&v)
+	if err != nil || v == nil {
+		return time.Time{}, false, err
+	}
+	t, err := domain.ParseTime(*v)
+	return t, err == nil, err
 }
 
 // --- OAuth ---

@@ -54,6 +54,10 @@ type Outbound struct {
 	// rendered. How a tap gets home is entirely the adapter's business.
 	Actions []Action
 
+	// Buttons are rows of buttons whose Data comes back verbatim when tapped.
+	// They replace Actions; a surface without buttons shows the labels.
+	Buttons [][]Button
+
 	// SubjectID names the thing the Actions act on. Empty means this message has
 	// nothing resolvable behind it, and an adapter renders no actions in that
 	// case even when Actions is non-empty — which is what keeps a conversational
@@ -71,6 +75,20 @@ type Outbound struct {
 	// ThreadRef ties this message to an existing conversation where the
 	// transport has a notion of one.
 	ThreadRef string
+}
+
+// Button is one tappable label. Data is at most 64 bytes, Telegram's limit.
+type Button struct {
+	Label string
+	Data  string
+}
+
+// Reply is what a surface shows after a button is tapped or a message is
+// handled: a toast, and new content for the message the button was on.
+type Reply struct {
+	Toast   string
+	Body    string // empty leaves the message as it is
+	Buttons [][]Button
 }
 
 // Capabilities is what an adapter can actually do. Every flag is answered

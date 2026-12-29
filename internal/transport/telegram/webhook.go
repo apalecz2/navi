@@ -85,7 +85,19 @@ type Inbound struct {
 	metrics         Metrics
 	defaultTZ       *time.Location
 	log             *slog.Logger
+	console         Console
 }
+
+// Console answers buttons this codec does not own, and typed messages.
+type Console interface {
+	Button(ctx context.Context, data string) transport.Reply
+	// Text handles a message. ok is false when it is not the console's to
+	// answer, which only happens while a chat model is there to take it.
+	Text(ctx context.Context, text string) (reply transport.Outbound, ok bool)
+}
+
+// SetConsole attaches the console. It must be called before serving.
+func (h *Inbound) SetConsole(c Console) { h.console = c }
 
 // NewInbound returns the webhook handler for CHAT_TRANSPORT=telegram.
 //
@@ -203,82 +215,72 @@ func (h *Inbound) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := h.handle(r.Context(), upd); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+// handle processes one update, from the webhook or from polling. An error means
+// Telegram should deliver it again.
+func (h *Inbound) handle(ctx context.Context, upd update) error {
 	sender := upd.from()
 	if sender == nil || strconv.FormatInt(sender.ID, 10) != h.allowedSenderID {
-		// D8: dropped silently. No reply, no error to the sender, and nothing
-		// here names who it was or what it said — the counter is the only
-		// trace.
+		// Dropped quietly: an error would only make Telegram retry a stranger.
 		h.metrics.IncInboundDropped("allowlist")
-		w.WriteHeader(http.StatusOK)
-		return
+		return nil
 	}
-
 	if upd.CallbackQuery != nil {
-		h.handleCallback(r.Context(), upd.CallbackQuery)
-
-		// Always 200, whatever the tap did. A non-2xx makes Telegram redeliver
-		// the update, and a redelivered tap is another call into the state
-		// machine — which is safe, but pointless for a payload that will fail
-		// to decode every time. No conversations row and no update_id dedup
-		// either: 07-api-spec is explicit that no deduplication lives in the
-		// adapter, because a double tap is the state machine's second
-		// idempotency row and nothing else. The agent still sees the outcome,
-		// because context injection already reports today's occurrences with
-		// their status and resolution.
-		w.WriteHeader(http.StatusOK)
-		return
+		h.handleCallback(ctx, upd.CallbackQuery)
+		return nil
 	}
-
 	if upd.Message == nil {
-		w.WriteHeader(http.StatusOK)
-		return
+		return nil
 	}
 
 	transportName := Name
 	externalID := strconv.FormatInt(upd.UpdateID, 10)
-	_, inserted, err := h.store.CreateConversation(r.Context(), domain.NewConversation{
+	_, inserted, err := h.store.CreateConversation(ctx, domain.NewConversation{
 		Role:       domain.RoleUser,
 		Content:    upd.Message.Text,
 		Transport:  &transportName,
 		ExternalID: &externalID,
 	})
 	if err != nil {
-		h.log.Error("webhook: create conversation", "err", err)
-		// 500 rather than swallowing the error: Telegram retries a non-2xx,
-		// and the dedup check makes that retry safe, so there is no reason to
-		// pretend a write failure succeeded.
-		w.WriteHeader(http.StatusInternalServerError)
-		return
+		h.log.Error("telegram: record message", "err", err)
+		return err
 	}
-	if inserted {
-		h.metrics.IncInboundAccepted(Name)
+	if !inserted {
+		return nil // a redelivery
+	}
+	h.metrics.IncInboundAccepted(Name)
 
-		// Only a genuinely new message is handed off — never a Telegram
-		// redelivery that hit the dedup path, which would otherwise
-		// process the same request twice. Enqueue is non-blocking, so a
-		// full queue never delays this response; the message is already
-		// durably recorded above regardless of whether it fits.
-		if h.dispatcher != nil {
-			msg := transport.IncomingMessage{
-				SenderID:   strconv.FormatInt(sender.ID, 10),
-				Text:       upd.Message.Text,
-				Transport:  Name,
-				ExternalID: externalID,
-				ReceivedAt: time.Now(),
+	if h.console != nil && h.api != nil {
+		if reply, ok := h.console.Text(ctx, upd.Message.Text); ok {
+			apiCtx, cancel := h.apiContext(ctx)
+			defer cancel()
+			if _, err := h.api.Send(apiCtx, reply); err != nil {
+				h.log.Error("telegram: reply", "err", err)
 			}
-			if !h.dispatcher.Enqueue(msg) {
-				h.metrics.IncInboundDropped("queue_full")
-			}
+			return nil
 		}
 	}
-	w.WriteHeader(http.StatusOK)
+	if h.dispatcher != nil {
+		msg := transport.IncomingMessage{
+			SenderID:   strconv.FormatInt(sender.ID, 10),
+			Text:       upd.Message.Text,
+			Transport:  Name,
+			ExternalID: externalID,
+			ReceivedAt: time.Now(),
+		}
+		if !h.dispatcher.Enqueue(msg) {
+			h.metrics.IncInboundDropped("queue_full")
+		}
+	}
+	return nil
 }
 
-// secretValid compares in constant time so response timing cannot be used to
-// guess the secret one byte at a time. An empty configured secret or an
-// empty header is always invalid — CHAT_TRANSPORT=telegram requires
-// TELEGRAM_WEBHOOK_SECRET (internal/config), so an empty h.secret here would
-// mean this handler was constructed wrong, not that the check should pass.
 func (h *Inbound) secretValid(got string) bool {
 	if h.secret == "" || got == "" {
 		return false

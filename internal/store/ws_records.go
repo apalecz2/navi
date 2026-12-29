@@ -449,11 +449,12 @@ WHERE o.status <> 'snoozed' AND i.kind = 'reminder' ORDER BY chain.root_start, o
 // completion time, and leaving resolved_at empty is what keeps it out of the
 // time-of-day and response-time figures.
 func (s *Store) CorrectOccurrence(ctx context.Context, id string, to domain.Status, stamp bool, source domain.ResolutionSource) (domain.Status, error) {
-	var from string
+	var from, starts string
 	err := s.wtx(ctx, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, `SELECT status FROM occurrences WHERE id = ?`, id).Scan(&from); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT status, starts_at FROM occurrences WHERE id = ?`, id).Scan(&from, &starts); err != nil {
 			return notFound("store: correct occurrence", err)
 		}
+		to := reopened(to, starts)
 		if from == string(to) {
 			return nil
 		}
@@ -471,6 +472,15 @@ func (s *Store) CorrectOccurrence(ctx context.Context, id string, to domain.Stat
 		return logCorrection(ctx, tx, id, &from, string(to))
 	})
 	return domain.Status(from), err
+}
+
+// reopened keeps the scheduler from sending a reminder a second time: to it, a
+// pending row whose time has passed is one it has yet to send.
+func reopened(to domain.Status, starts string) domain.Status {
+	if to == domain.StatusPending && starts <= domain.FormatTime(time.Now()) {
+		return domain.StatusNotified
+	}
+	return to
 }
 
 func logCorrection(ctx context.Context, tx dbtx, id string, from *string, to string) error {
@@ -492,6 +502,7 @@ func (s *Store) AddOccurrence(ctx context.Context, itemID string, at time.Time, 
 
 func addOccurrenceTx(ctx context.Context, tx dbtx, id, itemID string, at time.Time, status domain.Status, stamp bool) error {
 	now := domain.FormatTime(time.Now())
+	status = reopened(status, domain.FormatTime(at))
 	var resolvedAt, src any
 	if status != domain.StatusPending && status != domain.StatusNotified {
 		src = string(domain.ResolvedByWeb)

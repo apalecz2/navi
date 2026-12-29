@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	// The pure-Go SQLite driver. mattn/go-sqlite3 is the more common one and
@@ -88,6 +89,9 @@ type Store struct {
 	read *sqlc.Queries
 
 	log *slog.Logger
+
+	// rev counts committed writes; see Rev.
+	rev atomic.Int64
 }
 
 // Open prepares the data directory, opens both pools, and applies any pending
@@ -217,6 +221,9 @@ func (s *Store) txConn(ctx context.Context, fn func(*sqlc.Queries, *sql.Tx) erro
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("store: commit transaction: %w", err)
+	}
+	if ctx.Value(ctxQuiet) == nil {
+		s.rev.Add(1)
 	}
 	return nil
 }

@@ -102,7 +102,7 @@ func (s *Store) getKV(ctx context.Context, key string) (string, bool, error) {
 
 // setKV writes a raw value.
 func (s *Store) setKV(ctx context.Context, key, value string) error {
-	err := s.tx(ctx, func(q *sqlc.Queries) error {
+	err := s.tx(context.WithValue(ctx, ctxQuiet, true), func(q *sqlc.Queries) error {
 		return q.SetKV(ctx, sqlc.SetKVParams{
 			Key:       key,
 			Value:     value,

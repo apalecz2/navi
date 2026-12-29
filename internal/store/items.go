@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -39,10 +40,12 @@ func (s *Store) CreateItem(ctx context.Context, n domain.NewItem) (domain.Item, 
 	}
 
 	var row sqlc.Item
-	err := s.tx(ctx, func(q *sqlc.Queries) error {
+	err := s.txConn(ctx, func(q *sqlc.Queries, tx *sql.Tx) error {
 		var err error
-		row, err = q.CreateItem(ctx, params)
-		return err
+		if row, err = q.CreateItem(ctx, params); err != nil {
+			return err
+		}
+		return syncItemObjectTx(ctx, tx, row.ID, row.Title, nil)
 	})
 	if err != nil {
 		return domain.Item{}, fmt.Errorf("store: create item: %w", err)

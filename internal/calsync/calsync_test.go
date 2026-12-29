@@ -129,7 +129,7 @@ type rig struct {
 }
 
 func setup(t *testing.T) *rig {
-	k := testkit.New(t)
+	k := testkit.NewIn(t, "America/Toronto")
 	k.At(0, 9, 0)
 	k.Ok(k.EnsureHome(k.Ctx))
 	f := &fake{files: map[string]string{}}

@@ -428,7 +428,9 @@ func (c *Coach) text(ctx context.Context, text string) (transport.Outbound, erro
 	if err != nil {
 		return transport.Outbound{}, err
 	}
-	b := func(label, what string) transport.Button { return transport.Button{Label: label, Data: "w1:c:" + t.ID + ":" + what} }
+	b := func(label, what string) transport.Button {
+		return transport.Button{Label: label, Data: "w1:c:" + t.ID + ":" + what}
+	}
 	return transport.Outbound{Body: "In your Inbox: " + t.Title, Buttons: [][]transport.Button{
 		{b("Today", "today"), b("Tomorrow", "tmrw"), b("Journal", "journal"), b("Remove", "del")}}}, nil
 }

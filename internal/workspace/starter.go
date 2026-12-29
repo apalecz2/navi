@@ -16,15 +16,15 @@ func (s *Service) Starter(ctx context.Context) error {
 		o, err := s.CreateObject(ctx, "area", title, nil, Placement{X: f(x), Y: f(y), Color: &color})
 		return &o.ID, err
 	}
-	health, err := area("Health", "#16a34a", 0, 200)
+	health, err := area("Health", "#008a17", 0, 130)
 	if err != nil {
 		return err
 	}
-	work, err := area("Work", "#4f7cff", 380, 200)
+	work, err := area("Work", "#257de0", 300, 130)
 	if err != nil {
 		return err
 	}
-	if _, err = area("Life", "#f59e0b", 760, 200); err != nil {
+	if _, err = area("Life", "#f2a600", 600, 130); err != nil {
 		return err
 	}
 
@@ -63,16 +63,22 @@ func (s *Service) Starter(ctx context.Context) error {
 			return err
 		}
 	}
-	if _, err := s.CreateObject(ctx, "view", "Last few months", health, Placement{ParentID: health, X: f(300), Y: f(180), W: 520, H: 240, Props: json.RawMessage(`{"view":"heatmap"}`)}); err != nil {
+	if _, err := s.CreateObject(ctx, "view", "Last few months", health, Placement{ParentID: health, X: f(0), Y: f(310), W: 560, H: 230, Props: json.RawMessage(`{"view":"heatmap"}`)}); err != nil {
 		return err
 	}
 	if _, err := s.CreateObject(ctx, "view", "Board", work, Placement{ParentID: work, X: f(0), Y: f(0), W: 620, H: 320, Props: json.RawMessage(`{"view":"kanban"}`)}); err != nil {
 		return err
 	}
-	if _, err := s.CreateObject(ctx, "view", "This week", nil, Placement{X: f(0), Y: f(420), W: 560, H: 300, Props: json.RawMessage(`{"view":"week"}`)}); err != nil {
+	if _, err := s.CreateObject(ctx, "view", "This week", nil, Placement{X: f(0), Y: f(330), W: 560, H: 290, Props: json.RawMessage(`{"view":"week"}`)}); err != nil {
 		return err
 	}
-	if _, err := s.CreateObject(ctx, "view", "Where time went", nil, Placement{X: f(600), Y: f(420), W: 460, H: 300, Props: json.RawMessage(`{"view":"time"}`)}); err != nil {
+	if _, err := s.CreateObject(ctx, "view", "Where time went", nil, Placement{X: f(900), Y: f(460), W: 440, H: 270, Props: json.RawMessage(`{"view":"time"}`)}); err != nil {
+		return err
+	}
+	if _, err := s.CreateObject(ctx, "view", "Today", nil, Placement{X: f(900), Y: f(0), W: 440, H: 440, Props: json.RawMessage(`{"view":"today"}`)}); err != nil {
+		return err
+	}
+	if _, err := s.CreateObject(ctx, "view", "Goals", nil, Placement{X: f(580), Y: f(330), W: 290, H: 290, Props: json.RawMessage(`{"view":"goals"}`)}); err != nil {
 		return err
 	}
 	_, err = s.SaveSettings(ctx, json.RawMessage(`{"onboarded":true}`))

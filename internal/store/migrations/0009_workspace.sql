@@ -272,14 +272,14 @@ FROM goals;
 UPDATE goals SET scope_id = item_id WHERE item_id IS NOT NULL;
 
 INSERT INTO time_categories (id, name, color, counts_as, position) VALUES
-  ('01JWS0CAT00000000000000001', 'Deep work', '#4f7cff', 'productive', 1),
+  ('01JWS0CAT00000000000000001', 'Deep work', '#257de0', 'productive', 1),
   ('01JWS0CAT00000000000000002', 'Admin',     '#8a94a6', 'neutral',    2),
-  ('01JWS0CAT00000000000000003', 'Learning',  '#8b5cf6', 'productive', 3),
-  ('01JWS0CAT00000000000000004', 'Health',    '#16a34a', 'productive', 4),
-  ('01JWS0CAT00000000000000005', 'People',    '#f59e0b', 'neutral',    5),
-  ('01JWS0CAT00000000000000006', 'Chores',    '#0ea5a4', 'neutral',    6),
-  ('01JWS0CAT00000000000000007', 'Rest',      '#64748b', 'neutral',    7),
-  ('01JWS0CAT00000000000000008', 'Sleep',     '#334155', 'neutral',    8),
-  ('01JWS0CAT00000000000000009', 'Drift',     '#ef4444', 'wasted',     9);
+  ('01JWS0CAT00000000000000003', 'Learning',  '#6a4ce2', 'productive', 3),
+  ('01JWS0CAT00000000000000004', 'Health',    '#008a17', 'productive', 4),
+  ('01JWS0CAT00000000000000005', 'People',    '#f2a600', 'neutral',    5),
+  ('01JWS0CAT00000000000000006', 'Chores',    '#00b894', 'neutral',    6),
+  ('01JWS0CAT00000000000000007', 'Rest',      '#ee7fac', 'neutral',    7),
+  ('01JWS0CAT00000000000000008', 'Sleep',     '#6b7684', 'neutral',    8),
+  ('01JWS0CAT00000000000000009', 'Drift',     '#ec4647', 'wasted',     9);
 INSERT INTO calendars (id, name, color) VALUES
-  ('01JWS0CA100000000000000001', 'Navi', '#4f7cff');
+  ('01JWS0CA100000000000000001', 'Navi', '#257de0');

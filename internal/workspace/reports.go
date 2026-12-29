@@ -48,6 +48,10 @@ func (s *Service) Burndown(ctx context.Context, scope, from, to, unit string) ([
 			inside[id] = true
 		}
 	}
+	set, err := s.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	type state struct {
 		live     bool
 		status   string
@@ -59,7 +63,7 @@ func (s *Service) Burndown(ctx context.Context, scope, from, to, unit string) ([
 	i := 0
 	for d := from; d <= to; d = addDays(d, 1) {
 		_, end, _ := dayRange(d, d, loc)
-		cut := domain.FormatTime(end)
+		cut := domain.FormatTime(end.Add(time.Duration(set.DayStartHour) * time.Hour))
 		for ; i < len(events) && events[i].At < cut; i++ {
 			e := events[i]
 			t := tasks[e.ObjectID]
@@ -212,7 +216,13 @@ func (s *Service) Review(ctx context.Context, from, to string) (Review, error) {
 	if err != nil {
 		return r, err
 	}
-	prev, err := s.timeSums(ctx, addDays(from, -n), addDays(from, -1))
+	// A week that is still running is held against the same days of the one
+	// before, or every Monday would look like a collapse.
+	prevTo := addDays(from, -1)
+	if today >= from && today < to {
+		prevTo = addDays(today, -n)
+	}
+	prev, err := s.timeSums(ctx, addDays(from, -n), prevTo)
 	if err != nil {
 		return r, err
 	}

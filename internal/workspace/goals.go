@@ -198,10 +198,10 @@ func goalView(p store.GoalProgress, today string) Goal {
 	total := b.Sub(a).Hours()/24 + 1
 	// Whole days gone, so a Monday morning is never "behind" for the week.
 	gone := t.Sub(a).Hours() / 24
-	switch want := float64(g.Target) * gone / total; {
-	case float64(g.Done) < want*0.85:
+	switch day := float64(g.Target) / total; {
+	case float64(g.Done) < day*gone*0.85:
 		g.Pace = "behind"
-	case float64(g.Done) > want*1.15 && g.Done > 0:
+	case float64(g.Done) >= day*(gone+1): // past where the end of today should be
 		g.Pace = "ahead"
 	}
 	return g

@@ -187,7 +187,7 @@ func (s *Service) EnsureHome(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, home := range []struct{ key, title, color string }{{"inbox", "Inbox", "#8a94a6"}, {"journal", "Journal", "#0ea5a4"}} {
+	for _, home := range []struct{ key, title, color string }{{"inbox", "Inbox", "#8a94a6"}, {"journal", "Journal", "#00b894"}} {
 		if slices.ContainsFunc(objs, func(o store.Object) bool { return o.Type == "area" && propTrue(o.Props, home.key) }) {
 			continue
 		}

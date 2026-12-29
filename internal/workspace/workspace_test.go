@@ -354,7 +354,7 @@ func TestBurndownShowsScopeGrowing(t *testing.T) {
 }
 
 func TestEventsRepeatMoveAndSkip(t *testing.T) {
-	k := testkit.New(t)
+	k := testkit.NewIn(t, "America/Toronto")
 	// Weekly across the March clock change: 09:00 stays 09:00.
 	e, err := k.CreateEvent(k.Act(), ws.EventInput{Title: p("Standup"), Start: p("2027-03-01T09:00"), End: p("2027-03-01T09:30"), RRule: p("FREQ=WEEKLY")})
 	k.Ok(err)

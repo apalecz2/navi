@@ -5,6 +5,7 @@ package testkit
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -33,10 +34,18 @@ type Kit struct {
 	path  string
 }
 
-// New returns a Kit in Toronto time.
+// New returns a Kit in a time zone where it is now about midday. The store
+// stamps rows with the real clock, so in a fixed zone every test about "today"
+// would fail for the few hours before that zone's day turns over.
 func New(t testing.TB) *Kit {
 	t.Helper()
-	loc, err := time.LoadLocation("America/Toronto")
+	return NewIn(t, fmt.Sprintf("Etc/GMT%+d", time.Now().UTC().Hour()-12))
+}
+
+// NewIn returns a Kit in a named zone, for tests that need one with a clock change.
+func NewIn(t testing.TB, zone string) *Kit {
+	t.Helper()
+	loc, err := time.LoadLocation(zone)
 	if err != nil {
 		t.Fatal(err)
 	}

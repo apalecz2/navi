@@ -97,3 +97,13 @@ test('one line a day goes into the journal', async ({ page, app }) => {
   await page.getByRole('textbox', { name: 'One line about today' }).press('Enter')
   await expect.poll(async () => (await app.api('GET', '/journal/' + (await app.today())))?.body ?? '').toContain('Slept well.')
 })
+
+test('a stretch routine: cues show, a hold times itself, and names are tidied', async ({ page, app }) => {
+  const id = await app.habit('evening stretch.', { steps: [{ title: 'pancake stretch', kind: 'timed', sets: 1, seconds: 2, note: 'Back long' }] })
+  await page.goto('/workout/' + id)
+  await expect(page.getByRole('heading', { name: 'Evening stretch' })).toBeVisible()
+  await expect(page.getByText('Back long')).toBeVisible()
+  await page.getByRole('button', { name: 'Time Pancake stretch set 1' }).click()
+  await expect(page.getByText('It is ticked off for today.')).toBeVisible()
+  expect((await app.state()).habits[0].stats.total).toBe(1)
+})

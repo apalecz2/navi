@@ -211,7 +211,7 @@ func TestSetTimezoneMovesOnlyWhatFollowsTheUser(t *testing.T) {
 		t.Fatalf("items %v err %v", items, err)
 	}
 	for _, item := range items {
-		name := map[string]string{"pill": "Europe/Lisbon", "call": "America/Toronto"}[item.Title]
+		name := map[string]string{"Pill": "Europe/Lisbon", "Call": "America/Toronto"}[item.Title]
 		loc, err := time.LoadLocation(name)
 		if err != nil {
 			t.Fatal(err)

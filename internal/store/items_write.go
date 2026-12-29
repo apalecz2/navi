@@ -35,6 +35,7 @@ func (s *Store) CreateItemAndMaterialize(
 	plan func(item domain.Item, existing []domain.Occurrence) (Plan, error),
 ) (domain.Item, Applied, error) {
 	n = n.WithDefaults()
+	n.Title = domain.Tidy(n.Title)
 	if err := n.Validate(); err != nil {
 		return domain.Item{}, Applied{}, err
 	}
@@ -105,7 +106,7 @@ type ItemPatch struct {
 // apply returns item with every non-nil field of p overwritten onto it.
 func (p ItemPatch) apply(item domain.Item) domain.Item {
 	if p.Title != nil {
-		item.Title = *p.Title
+		item.Title = domain.Tidy(*p.Title)
 	}
 	if p.Notes != nil {
 		item.Notes = p.Notes

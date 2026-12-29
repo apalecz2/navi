@@ -44,6 +44,38 @@ func connect(t *testing.T, ts *httptest.Server, token string) (*mcp.ClientSessio
 	return c.Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: ts.URL + "/mcp", HTTPClient: &http.Client{Transport: bearer(token)}}, nil)
 }
 
+// What Claude is told to write down comes back as it will be shown.
+func TestClaudeBuildsARoutine(t *testing.T) {
+	k, ts := serve(t)
+	cs, err := connect(t, ts, key)
+	k.Ok(err)
+	defer cs.Close()
+	call := func(name string, args map[string]any) string {
+		t.Helper()
+		res, err := cs.CallTool(k.Ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		k.Ok(err)
+		text := res.Content[0].(*mcp.TextContent).Text
+		if res.IsError {
+			t.Fatal(name, text)
+		}
+		return text
+	}
+	id := func(s string) string {
+		var o struct{ ID string }
+		k.Ok(json.Unmarshal([]byte(s), &o))
+		return o.ID
+	}
+	h := id(call("create_habit", map[string]any{"title": "evening stretch.", "time": "21:00", "steps": []any{map[string]any{"title": "pancake stretch", "kind": "timed", "sets": 2, "seconds": 30, "note": "Back long"}}}))
+	if got := call("get", map[string]any{"id": h}); !strings.Contains(got, `"Evening stretch"`) || !strings.Contains(got, `"Pancake stretch"`) || !strings.Contains(got, "Back long") {
+		t.Fatal(got)
+	}
+	n := id(call("create_tracker", map[string]any{"title": "back pain", "unit": "/10", "direction": "down", "target": 0}))
+	call("log_number", map[string]any{"id": n, "value": 4})
+	if got := call("search", map[string]any{"query": "back pain"}); !strings.Contains(got, "Back pain") {
+		t.Fatal(got)
+	}
+}
+
 func TestClaudeRunsTheDay(t *testing.T) {
 	k, ts := serve(t)
 	if _, err := connect(t, ts, "wrong"); err == nil {

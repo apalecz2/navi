@@ -62,6 +62,7 @@ export function StepsEditor({ steps, set, units }: { steps: Step[]; set: (s: Ste
             {x.kind === 'strength' ? <><label><input type="number" min={0} value={x.reps ?? ''} onChange={(e) => put(i, { reps: num(e.target.value) })} />reps</label><label><input type="number" min={0} step="any" value={toUnit(x.weight_kg, units) ?? ''} onChange={(e) => put(i, { weight_kg: fromUnit(num(e.target.value), units) })} />{units}</label></>
               : <label><input type="number" min={0} value={x.seconds ?? ''} onChange={(e) => put(i, { seconds: num(e.target.value) })} />seconds</label>}
           </div>}
+          {x.title && <input className="cue" value={x.note} placeholder="Cue, such as form or sides" aria-label={`Step ${i + 1} cue`} onChange={(e) => put(i, { note: e.target.value })} />}
         </div>
       ))}
       <Button small onClick={() => set([...steps, { id: '', title: '', kind: steps.at(-1)?.kind ?? 'check', sets: steps.at(-1)?.sets ?? 1, reps: steps.at(-1)?.reps ?? null, weight_kg: null, seconds: null, note: '' }])}><Plus size={14} />Add a step</Button>

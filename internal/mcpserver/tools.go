@@ -116,6 +116,7 @@ type stepIn struct {
 	Reps     int     `json:"reps,omitempty"`
 	WeightKg float64 `json:"weight_kg,omitempty"`
 	Seconds  int     `json:"seconds,omitempty"`
+	Note     string  `json:"note,omitempty" jsonschema:"a cue shown while doing it, such as form or left then right"`
 }
 
 func nz[T comparable](v T) *T {
@@ -132,7 +133,7 @@ func steps(in []stepIn) *[]store.Step {
 	}
 	out := []store.Step{}
 	for _, s := range in {
-		out = append(out, store.Step{ID: s.ID, Title: s.Title, Kind: s.Kind, Sets: s.Sets, Reps: nz(s.Reps), WeightKg: nz(s.WeightKg), Seconds: nz(s.Seconds)})
+		out = append(out, store.Step{ID: s.ID, Title: s.Title, Kind: s.Kind, Sets: s.Sets, Reps: nz(s.Reps), WeightKg: nz(s.WeightKg), Seconds: nz(s.Seconds), Note: strings.TrimSpace(s.Note)})
 	}
 	return &out
 }
@@ -356,6 +357,17 @@ func (x *srv) register(s *mcp.Server) {
 		}) (any, error) {
 			n, err := x.ws.CreateNote(ctx, in.Title, in.Body, in.at())
 			return x.undoable(ctx, n.ID, m{"id": n.ID}, err)
+		})
+	add(s, x, "create_tracker", "Add a tracker", "Add a number to record by day, such as weight, sleep or pain. direction is up or down, whichever is better.", write,
+		func(ctx context.Context, in struct {
+			place
+			Title     string   `json:"title"`
+			Unit      string   `json:"unit,omitempty"`
+			Target    *float64 `json:"target,omitempty"`
+			Direction string   `json:"direction,omitempty"`
+		}) (any, error) {
+			t, err := x.ws.CreateTracker(ctx, in.Title, store.Tracker{Unit: in.Unit, Target: in.Target, Direction: in.Direction}, in.at())
+			return x.undoable(ctx, t.ID, m{"id": t.ID}, err)
 		})
 	add(s, x, "create_container", "Add an area or project", "Add an area (an ongoing part of life) or a project (something that finishes) to hold other things.", write,
 		func(ctx context.Context, in struct {

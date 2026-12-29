@@ -92,7 +92,7 @@ func (in HabitInput) attrs() (json.RawMessage, error) {
 func checkSteps(steps []store.Step) error {
 	for i := range steps {
 		st := &steps[i]
-		st.Title = strings.TrimSpace(st.Title)
+		st.Title = domain.Tidy(st.Title)
 		st.Kind = cmp.Or(st.Kind, "check")
 		st.Sets = max(st.Sets, 1)
 		if st.Title == "" {

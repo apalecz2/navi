@@ -159,6 +159,9 @@ func run() error {
 	if err := ws.EnsureHome(context.Background()); err != nil {
 		return err
 	}
+	if err := st.TidyTitles(context.Background()); err != nil {
+		return err
+	}
 	coachLoop := coach.New(ws, notifier, log.With("loop", coach.Name), coach.Options{
 		PublicURL: cfg.PublicURL, Companion: cfg.Companion, Chat: cfg.Transport.Chat != "",
 	})

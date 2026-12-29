@@ -69,6 +69,7 @@ const (
 // (the target/item XOR, item existence, calendar alignment) in internal/agent;
 // this runs the structural ones and the write.
 func (s *Store) CreateGoal(ctx context.Context, n domain.NewGoal, now time.Time) (domain.Goal, error) {
+	n.Title = domain.Tidy(n.Title)
 	if err := n.Validate(); err != nil {
 		return domain.Goal{}, err
 	}
@@ -178,7 +179,7 @@ func (s *Store) UpdateGoal(ctx context.Context, id string, patch GoalPatch, now 
 
 		merged := cur
 		if patch.Title != nil {
-			merged.Title = *patch.Title
+			merged.Title = domain.Tidy(*patch.Title)
 		}
 		if patch.PeriodStart != nil {
 			merged.PeriodStart = *patch.PeriodStart

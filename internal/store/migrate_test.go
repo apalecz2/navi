@@ -100,7 +100,7 @@ func TestAnOldDatabaseComesAcross(t *testing.T) {
 	}
 	const at = "2026-08-01T12:00:00Z"
 	for _, q := range []string{
-		`INSERT INTO items (id, title, schedule, tz, created_at, updated_at) VALUES ('h1','Stretch','{"kind":"fixed","rrule":"FREQ=DAILY","at":"08:00"}','America/Toronto','` + at + `','` + at + `')`,
+		`INSERT INTO items (id, title, schedule, tz, created_at, updated_at) VALUES ('h1','stretch','{"kind":"fixed","rrule":"FREQ=DAILY","at":"08:00"}','America/Toronto','` + at + `','` + at + `')`,
 		`INSERT INTO items (id, title, schedule, tz, archived_at, created_at, updated_at) VALUES ('h2','Old','{"kind":"fixed","rrule":"FREQ=DAILY","at":"08:00"}','America/Toronto','` + at + `','` + at + `','` + at + `')`,
 		`INSERT INTO occurrences (id, item_id, starts_at, status, resolved_at, created_at) VALUES ('o1','h1','2026-08-02T12:00:00Z','completed','` + at + `','` + at + `')`,
 		`INSERT INTO goals (id, title, period_kind, period_start, period_end, item_id, target_count, created_at, updated_at) VALUES ('g1','Stretch 20 times','month','2026-08-01','2026-08-31','h1',20,'` + at + `','` + at + `')`,
@@ -120,6 +120,9 @@ func TestAnOldDatabaseComesAcross(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	if err := s.TidyTitles(ctx); err != nil {
+		t.Fatal(err)
+	}
 	objs, err := s.ListObjects(ctx)
 	if err != nil {
 		t.Fatal(err)

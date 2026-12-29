@@ -212,3 +212,6 @@ textarea.title, h2.title { font-size: 21px; font-weight: 600; letter-spacing: -.
   .next .acts { width: 100%; } .next .acts .main { flex: 1; min-height: 48px; } .icon { min-width: 40px; height: 40px; } .top .icon { height: 34px; min-width: 34px; } .board { grid-auto-columns: 82vw; } .month { grid-auto-rows: minmax(74px, 1fr); } .mev small { display: none; } .weekgrid tbody th { min-width: 96px; font-size: 14px; } .dock .icon { min-width: 48px; height: 44px; } .toasts { bottom: 76px; } .catrow { grid-template-columns: 34px 1fr 112px 40px; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
+
+small.cue { display: block; color: var(--ink2); } .stepedit .cue { grid-column: 2 / -1; font-size: 13px; }
+.hold { width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--line2); background: none; color: var(--ink); display: grid; place-items: center; flex: none; padding: 0; font-weight: 600; font-variant-numeric: tabular-nums; } .hold.on { background: var(--main); color: var(--on-main); border-color: var(--main); }

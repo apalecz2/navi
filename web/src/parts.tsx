@@ -71,7 +71,7 @@ export function HabitRow({ h, date, days, logs, compact, dense }: { h: Habit; da
         <div className="steps">
           {h.steps.map((x) => {
             const on = stepDone(x, d.rows, logs)
-            return <label key={x.id}><input type="checkbox" checked={on} onChange={() => act('POST', `/habits/${h.id}/step`, { date, step_id: x.id, set_no: 1, done: !on })} /> <span>{x.title}</span>{x.seconds ? <small>{x.seconds}s</small> : null}</label>
+            return <label key={x.id}><input type="checkbox" checked={on} onChange={() => act('POST', `/habits/${h.id}/step`, { date, step_id: x.id, set_no: 1, done: !on })} /> <span>{x.title}{x.note && <small className="cue">{x.note}</small>}</span>{x.seconds ? <small>{x.seconds}s</small> : null}</label>
           })}
         </div>
       )}

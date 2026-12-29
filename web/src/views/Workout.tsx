@@ -1,4 +1,4 @@
-import { Check, ChevronLeft } from 'lucide-react'
+import { Check, ChevronLeft, Play } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { fromUnit, monthDay, relDay, relDayIn, toUnit, wall } from '../lib'
 import { dayOf, stepDone } from '../parts'
@@ -52,7 +52,7 @@ function StepCard({ h, x, logs, date, onSet }: { h: Habit; x: Step; logs: StepLo
   const send = (set_no: number, v: { reps: number | null; weight_kg: number | null; seconds: number | null }, done: boolean) => act('POST', `/habits/${h.id}/step`, { date, step_id: x.id, set_no, ...v, done })
   if (x.kind === 'check') {
     const on = mine.length > 0
-    return <section className="step"><label className="check big"><input type="checkbox" checked={on} onChange={() => send(1, { reps: null, weight_kg: null, seconds: null }, !on)} /><b>{x.title}</b>{x.seconds && <small>{x.seconds}s</small>}</label></section>
+    return <section className="step"><label className="check big"><input type="checkbox" checked={on} onChange={() => send(1, { reps: null, weight_kg: null, seconds: null }, !on)} /><b>{x.title}</b>{x.seconds && <small>{x.seconds}s</small>}</label>{x.note && <p className="dim">{x.note}</p>}</section>
   }
   const say = (p: { reps: number | null; weight_kg: number | null; seconds: number | null }) => [p.weight_kg != null && `${toUnit(p.weight_kg, u)} ${u}`, p.reps != null && `× ${p.reps}`, p.seconds != null && `${p.seconds}s`].filter(Boolean).join(' ')
   return (
@@ -73,6 +73,23 @@ function StepCard({ h, x, logs, date, onSet }: { h: Habit; x: Step; logs: StepLo
   )
 }
 
+/** Counts a hold down, buzzing each half minute (time to change sides) and at the end. */
+function Hold({ seconds, label, done }: { seconds: number; label: string; done: () => void }) {
+  const [end, setEnd] = useState<number | null>(null)
+  const now = useNow(200)
+  const left = end === null ? seconds : Math.max(0, Math.ceil((end - now) / 1000))
+  const said = useRef(seconds)
+  const fin = useRef(done)
+  useEffect(() => { fin.current = done })
+  useEffect(() => {
+    if (end === null || left === said.current) return
+    if (left === 0) { navigator.vibrate?.([120, 80, 120]); setEnd(null); fin.current() }
+    else if (Math.floor((seconds - left) / 30) > Math.floor((seconds - said.current) / 30)) navigator.vibrate?.(150)
+    said.current = left
+  }, [left, end, seconds])
+  return <button type="button" className={'hold' + (end !== null ? ' on' : '')} aria-label={end === null ? `Time ${label}` : `Stop timing ${label}`} onClick={() => { said.current = seconds; setEnd(end === null ? Date.now() + seconds * 1000 : null) }}>{end === null ? <Play size={14} /> : left}</button>
+}
+
 function SetRow({ n, x, g, on, u, save }: { n: number; x: Step; g: { reps: number | null; weight_kg: number | null; seconds: number | null }; on: boolean; u: 'kg' | 'lb'; save: (v: { reps: number | null; weight_kg: number | null; seconds: number | null }, on: boolean) => void }) {
   const [w, setW] = useState(toUnit(g.weight_kg ?? x.weight_kg, u)?.toString() ?? '')
   const [c, setC] = useState((x.kind === 'timed' ? g.seconds ?? x.seconds : g.reps ?? x.reps)?.toString() ?? '')
@@ -84,6 +101,7 @@ function SetRow({ n, x, g, on, u, save }: { n: number; x: Step; g: { reps: numbe
       <span>Set {n}</span>
       {x.kind === 'strength' && <label><input inputMode="decimal" value={w} onChange={(e) => setW(e.target.value)} onBlur={blur} aria-label={`${x.title} set ${n} weight`} placeholder="–" />{u}</label>}
       <label><input inputMode="numeric" value={c} onChange={(e) => setC(e.target.value)} onBlur={blur} aria-label={`${x.title} set ${n} ${x.kind === 'timed' ? 'seconds' : 'reps'}`} placeholder="–" />{x.kind === 'timed' ? 'sec' : 'reps'}</label>
+      {x.kind === 'timed' && !on && num(c) ? <Hold seconds={num(c)!} label={`${x.title} set ${n}`} done={() => save(value(), true)} /> : null}
       <button type="button" className="setdone" aria-pressed={on} aria-label={`${x.title} set ${n} done`} onMouseDown={(e) => e.preventDefault()} onClick={() => save(value(), !on)}><Check size={20} strokeWidth={3} /></button>
     </div>
   )

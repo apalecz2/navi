@@ -195,13 +195,15 @@ func (s *Service) applyEvent(ctx context.Context, e *store.Event, in EventInput)
 		return domain.Invalid("event_order", "end", "an event cannot end before it starts")
 	}
 	if in.RRule != nil {
+		rule := untilEndOfDay(*in.RRule, e.AllDay, loc)
+		in.RRule = &rule
 		if *in.RRule != "" {
 			if _, err := rrule.StrToROption(*in.RRule); err != nil {
 				return domain.Invalid("rrule_valid", "rrule", "that repeat rule is not valid")
 			}
 		}
 		if e.RRule != *in.RRule {
-			e.RRule, e.Exdates, e.Overrides = strings.TrimPrefix(*in.RRule, "RRULE:"), nil, nil
+			e.RRule, e.Exdates, e.Overrides = *in.RRule, nil, nil
 		}
 	}
 	if in.Location != nil {
@@ -221,6 +223,21 @@ func (s *Service) applyEvent(ctx context.Context, e *store.Event, in EventInput)
 		}
 	}
 	return nil
+}
+
+// untilEndOfDay turns "until 1 May" on a timed event into the end of that day.
+// Written as a bare date it would cut the last repeat off, and calendars refuse
+// the mix of a timed start with a dated end.
+func untilEndOfDay(rule string, allDay bool, loc *time.Location) string {
+	parts := strings.Split(strings.TrimPrefix(rule, "RRULE:"), ";")
+	for i, p := range parts {
+		if v, ok := strings.CutPrefix(p, "UNTIL="); ok && len(v) == 8 && !allDay {
+			if t, err := time.ParseInLocation("20060102", v, loc); err == nil {
+				parts[i] = "UNTIL=" + t.AddDate(0, 0, 1).Add(-time.Second).UTC().Format("20060102T150405Z")
+			}
+		}
+	}
+	return strings.Join(parts, ";")
 }
 
 func eventTime(field, v string, allDay bool, loc *time.Location, endOffset int) (time.Time, error) {
@@ -276,6 +293,8 @@ func (s *Service) editable(ctx context.Context, id string) (store.Event, error) 
 
 // UpdateEvent changes an event. With original set, only that repeat changes.
 func (s *Service) UpdateEvent(ctx context.Context, id, original string, in EventInput) (store.Event, error) {
+	s.EventMu.Lock()
+	defer s.EventMu.Unlock()
 	e, err := s.editable(ctx, id)
 	if err != nil {
 		return e, err
@@ -315,6 +334,8 @@ func (s *Service) UpdateEvent(ctx context.Context, id, original string, in Event
 // DeleteEvent removes an event, or one repeat of it. The row stays as a marker
 // until the other calendar has heard.
 func (s *Service) DeleteEvent(ctx context.Context, id, original string) error {
+	s.EventMu.Lock()
+	defer s.EventMu.Unlock()
 	e, err := s.editable(ctx, id)
 	if err != nil {
 		return err

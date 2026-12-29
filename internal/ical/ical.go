@@ -234,11 +234,22 @@ func Parse(data []byte) (*Component, error) {
 		return nil, fmt.Errorf("ical: input is not valid UTF-8")
 	}
 
-	raw := strings.Split(strings.TrimSuffix(string(data), "\r\n"), "\r\n")
+	return parseLines(strings.Split(strings.TrimSuffix(string(data), "\r\n"), "\r\n"), MaxLineOctets)
+}
+
+// ParseLoose reads what other programs write: any line ending, lines of any
+// length. Structure still has to be sound.
+func ParseLoose(data []byte) (*Component, error) {
+	text := strings.ToValidUTF8(string(data), "\uFFFD")
+	text = strings.TrimSpace(strings.TrimPrefix(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text), "\ufeff"))
+	return parseLines(strings.Split(text, "\n"), 0)
+}
+
+func parseLines(raw []string, limit int) (*Component, error) {
 	var lines []string
 	for i, l := range raw {
-		if len(l) > MaxLineOctets {
-			return nil, fmt.Errorf("ical: line %d is %d octets, over %d", i+1, len(l), MaxLineOctets)
+		if limit > 0 && len(l) > limit {
+			return nil, fmt.Errorf("ical: line %d is %d octets, over %d", i+1, len(l), limit)
 		}
 		if strings.HasPrefix(l, " ") || strings.HasPrefix(l, "\t") {
 			if len(lines) == 0 {

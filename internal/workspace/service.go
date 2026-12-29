@@ -37,6 +37,11 @@ type Service struct {
 	// a sync can run at once instead of on its next poll.
 	OnEventChange func()
 
+	// EventMu is held while an event is read, changed and written, here and in
+	// the calendar sync, so neither can write back a copy the other has made
+	// stale.
+	EventMu sync.Mutex
+
 	rollMu sync.Mutex
 	rolled string
 }

@@ -40,7 +40,7 @@ export function SettingsPage() {
       <section id="claude"><h2>Connect Claude</h2><p className="dim">Claude can then read and change your habits, tasks, calendar, time and notes. What it does is marked in each item's history. Changes to the map and to tasks can be undone.</p>
         {link && <><Secret label="Address" value={`${base}/mcp`} /><Secret label="Access key" value={link.key} />
           <h3>claude.ai and the phone app</h3><p>Settings, Connectors, Add custom connector. Paste the address, then the key when a Navi page asks for it.{!link.url && ' This needs PUBLIC_URL set on the server, and an address Claude can reach.'}</p>
-          <h3>Claude Code</h3><pre>claude mcp add --transport http navi {base}/mcp --header "Authorization: Bearer YOUR_KEY"</pre>
+          <h3>Claude Code</h3><pre tabIndex={0}>claude mcp add --transport http navi {base}/mcp --header "Authorization: Bearer YOUR_KEY"</pre>
           <Button small onClick={() => act('POST', '/revoke', undefined, { done: 'Every connected app was signed out' })}>Sign out connected apps</Button></>}</section>
       <ImportBox />
       <section><h2>Your data</h2><p className="dim">Everything, as one JSON file.</p><a className="btn plain" href="/api/ws/export" download><Download size={15} />Download a copy</a></section>

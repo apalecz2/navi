@@ -62,7 +62,7 @@ export function Menu({ label, children, items, className = '' }: { label: string
     if (!at) return
     list.current?.showPopover?.()
     list.current?.querySelector('button')?.focus({ preventScroll: true })
-    const shut = (e: Event) => { if (!(e.target instanceof Node && list.current?.contains(e.target))) setAt(null) }
+    const shut = (e: Event) => { if (!(e.target instanceof Node && (list.current?.contains(e.target) || (e.type === 'pointerdown' && btn.current?.contains(e.target))))) setAt(null) }
     addEventListener('pointerdown', shut, true)
     addEventListener('wheel', shut, { capture: true, passive: true })
     return () => { removeEventListener('pointerdown', shut, true); removeEventListener('wheel', shut, true) }

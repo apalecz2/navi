@@ -55,7 +55,7 @@ function Editor({ note }: { note: Note }) {
     content: draft.current ?? note.body, contentType: 'markdown',
     editorProps: { attributes: { 'aria-label': 'Note text', class: 'prose' }, handleClick: (_v, _p, e) => { const a = (e.target as Element).closest('a'); if (a && (e.metaKey || e.ctrlKey)) { open(a.href, '_blank', 'noopener'); return true } return false } },
     onUpdate: ({ editor }) => {
-      draft.current = editor.getMarkdown()
+      draft.current = editor.getMarkdown().trimEnd()
       localStorage.setItem(key(note.id), draft.current)
       setStatus((s) => (s === 'conflict' ? s : 'saving'))
       clearTimeout(timer.current)

@@ -1,33 +1,27 @@
 # Navi
 
-A self-hosted, single-user reminder and goal-tracking companion with a
-conversational agent front end. Reminders are created and resolved by messaging
-the agent in natural language, or by tapping a button on the reminder itself, or
-by checking a box in a small web app. Goals sit alongside reminders as their own
-entity, evaluated against the same completion history. The system is built so
-that calendar events can be added later without restructuring.
-
+A self-hosted, single-user workspace: one map holding habits, tasks, workouts,
+time, calendar, goals and notes, with messages that can be answered by tapping
+and an MCP server so Claude can manage it. It grew out of a reminder companion,
+which documents 01 to 11 specify and which still runs underneath.
 
 ## Status
 
-Built through P4. The core (schema, schedules, materializer, scheduler, Telegram
-transport), the conversational agent, resolution surfaces, reconciliation, goals,
-the morning briefing, and the web app (day view, calendar, statistics) are
-implemented. Next is P5 (personality), then P6 (`.ics` export) and P7 (events);
-see [09-roadmap.md](09-roadmap.md) for exit criteria and what still needs the
-real host. These documents remain the agreed specification.
+Everything in [12-workspace-plan.md](12-workspace-plan.md) is built; what differs
+from the plan is noted at its top. The chat companion of P1 to P5 is still here
+and off unless `COMPANION=on`. Where an older document disagrees with 12 or with
+D-026 to D-030 in [08-decisions.md](08-decisions.md), the newer one holds.
+
+Not yet done against real accounts: Apple Calendar (tested against Radicale, not
+iCloud), claude.ai as a client (tested with the MCP SDK and a scripted sign-in),
+and the tunnel.
 
 ## Stack
 
-Go, SQLite in WAL mode, and server-rendered HTML (templ, HTMX and Alpine, with
-uPlot for the statistics charts). One static binary running an
-HTTP API and seven supervised background loops, behind a Cloudflare Tunnel, with
-Litestream replicating to R2 and Prometheus and Grafana alongside.
-
-No web framework, no ORM, no LLM SDK, no SPA. Each of those omissions is a
-decision record rather than an oversight: [D-021](08-decisions.md#d-021-go-rather-than-python),
-[D-022](08-decisions.md#d-022-server-rendered-html-with-htmx-not-a-single-page-application),
-and [D-023](08-decisions.md#d-023-metrics-and-dashboards-are-part-of-the-system-not-an-add-on).
+Go and SQLite in WAL mode, with a React app built by Vite and embedded in the
+binary. One process runs the HTTP API, the MCP server and the background loops,
+behind a Cloudflare Tunnel, with Litestream replicating to R2 and Prometheus and
+Grafana alongside.
 
 ## Documents
 
@@ -44,7 +38,7 @@ and [D-023](08-decisions.md#d-023-metrics-and-dashboards-are-part-of-the-system-
 | [09-roadmap.md](09-roadmap.md) | Phased build plan with exit criteria |
 | [10-open-questions.md](10-open-questions.md) | Deferred decisions and known unknowns |
 | [11-goals-spec.md](11-goals-spec.md) | Goals, progress tracking, velocity, and the morning briefing (P3.5, built) |
-| [12-workspace-plan.md](12-workspace-plan.md) | Proposed: the map-based workspace, its data model and build order (not built) |
+| [12-workspace-plan.md](12-workspace-plan.md) | The map-based workspace: its data model, what was planned and what was built |
 
 ## Glossary
 

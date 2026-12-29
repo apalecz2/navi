@@ -1,5 +1,8 @@
 # Roadmap
 
+*History. P0 to P6 are built; P7 was replaced by the workspace in
+[12-workspace-plan.md](12-workspace-plan.md), which is built too.*
+
 Phases are ordered by dependency and by risk, not by how interesting they are.
 The boring core comes first, because a reliable scheduler with a clunky interface
 is a working product and a great agent on a scheduler that drops reminders is not.

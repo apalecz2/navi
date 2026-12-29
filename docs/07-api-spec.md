@@ -15,8 +15,9 @@ constraints hit this service.
 
 | Surface | Paths | Mechanism | Why |
 |---|---|---|---|
-| Web app and dashboards | `/app/*`, `/api/*` | Cloudflare Access, one-time PIN | Browser sessions, so a real identity layer is free |
+| Web app | `/`, `/api/*` | Cloudflare Access, one-time PIN | Browser sessions, so a real identity layer is free |
 | Calendar subscription | `/calendar/{token}.ics` | Long random path token | Google and Apple calendar clients cannot authenticate interactively |
+| Claude | `/mcp` | The access key as a bearer token, or an OAuth token obtained with it | Cannot pass an emailed PIN |
 | Transport webhooks | `/webhook/{transport}` | Per-transport shared secret, plus the sender allowlist | Provider-defined |
 | Health | `/healthz` | Open | Needs to work when everything else does not |
 | Metrics | `/metrics` | Not exposed through the tunnel | Scraped by Prometheus on the container network only |
@@ -50,6 +51,30 @@ occurrence id and action over a channel this service already authenticates, and 
 the token scheme anyway would mean maintaining a signing key, a fourth
 authentication mechanism, and a public unauthenticated route in order to serve no
 caller.
+
+
+## The workspace API
+
+Everything the app does goes through `/api/ws`, defined in
+`internal/wsapi/wsapi.go`. Bodies are JSON, an unknown field is an error, and a
+failure is `{"error", "message"}` with a sentence fit to show. Every write is
+recorded with who made it.
+
+| Read | |
+|---|---|
+| `GET state`, `rev` | The whole map and its lists; a number that changes when anything does |
+| `GET range?from&to` | Habit days, step logs, events, time and tracked values between two dates |
+| `GET search?q`, `review?from&to`, `burndown?scope&from&to&unit`, `exercise?title` | |
+| `GET notes/{id}`, `journal/{date}`, `events/{id}`, `history/{id}`, `goals/{id}/history`, `nudges`, `sync`, `connect`, `export` | |
+
+| Write | |
+|---|---|
+| `POST objects`, `PATCH objects`, `DELETE objects/{id}` | Make anything; move, colour or rename many at once; archive |
+| `PATCH tasks/{id}`, `habits/{id}`, `goals/{id}`, `PUT trackers/{id}`, `notes/{id}` | A note save names the text it started from and gets 409 if that changed |
+| `POST habits/{id}/day`, `step`, `pause`, `POST pause` | Any past day, any status |
+| `POST timer`, `timer/stop`, `time`, `PATCH`/`DELETE time/{id}` | |
+| `POST events`, `PATCH`/`DELETE events/{id}?original=` | With `original`, one repeat; without, all of them |
+| `POST links`, `DELETE links/{id}`, `POST undo`, `redo`, `import`, `starter`, `sync`, `revoke`, `PATCH settings`, `PUT categories` | |
 
 ## Idempotency
 

@@ -1,6 +1,18 @@
 # Workspace Plan
 
-**Status: proposed, nothing here is built.** This is the plan for turning navi
+**Status: built.** What changed on the way:
+
+- It was built in one go, without the two-week pause, at the owner's request.
+- There is no separate server-rendered Today page. The whole app is one React
+  program, so habits, the map and the phone page share their parts (D-026).
+- There is a test suite (D-027).
+- Claude can also connect from claude.ai: the MCP server speaks OAuth (D-029).
+- Messages were redesigned so that silence is an answer (D-028).
+- Not in the plan, added: working offline with a queue, typing tasks in plain
+  words, one "next up" button on Today, a journal, tracked numbers, flexible and
+  small-version habits, pausing, and a weekly review with plain observations.
+
+The rest of this document is the plan as agreed. This is the plan for turning navi
 from a reminder companion with a chat front end into a personal workspace: one
 map holding habits, tasks, workouts, time, calendar, goals and dashboards.
 

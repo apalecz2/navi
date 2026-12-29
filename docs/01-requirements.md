@@ -15,7 +15,7 @@ Priority levels:
 | ID | Pri | Requirement |
 |---|---|---|
 | S1 | M | Single user. No multi-tenancy, no user table, no per-user configuration. Deferred rather than rejected: the product today is single-tenant and the commercialization shape, if any, is undecided. See [10-open-questions.md](10-open-questions.md#q-13-commercialization-shape). |
-| S2 | M | No automated test suite required. Rough edges are acceptable; unreliable reminder delivery is not. One carve-out is under discussion, in [Q-14](10-open-questions.md#q-14-rrule-and-dst-expansion-correctness). |
+| S2 | M | Automated tests cover the rules and the main journeys ([D-027](08-decisions.md#d-027-a-test-suite-run-against-the-real-thing)); this line first said none were required. Rough edges are acceptable; unreliable reminder delivery is not. One carve-out is under discussion, in [Q-14](10-open-questions.md#q-14-rrule-and-dst-expansion-correctness). |
 | S3 | M | Scope is reminders, calendar events, and personal goal tracking — a work/productivity companion, not a general-purpose assistant. Goals are a first-class entity alongside items, not a third item kind. See [D-024](08-decisions.md#d-024-goals-are-a-first-class-entity-not-a-third-item-kind). |
 | S4 | L | Calendar events supported as a first-class item kind with duration, sharing all conversational actions with reminders. |
 

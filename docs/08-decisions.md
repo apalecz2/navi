@@ -412,6 +412,8 @@ out would require pulling them apart.
 
 ## D-020: No test suite, but a health endpoint
 
+*The first half is superseded by [D-027](#d-027-a-test-suite-run-against-the-real-thing).*
+
 **Decision.** No automated tests, per the explicit requirement. `/healthz` reports
 per-loop last-tick times and overdue pending count.
 
@@ -465,6 +467,8 @@ OpenAI-compatible HTTP client and this design would have hand-rolled that anyway
 ---
 
 ## D-022: Server-rendered HTML with HTMX, not a single-page application
+
+*Superseded by [D-026](#d-026-one-react-app-and-the-map-is-it).*
 
 **Decision.** `a-h/templ` templates rendered server-side, HTMX for interaction,
 Alpine.js for local state, uPlot for charts. The PWA manifest and service worker
@@ -575,3 +579,76 @@ feature in this document — waits for three phases it does not otherwise
 depend on technically. Accepted for the same reason P5 waits: better to build
 it once, on real data, than to build it early and have its first weeks of
 output misdiagnose the design.
+
+---
+
+## D-026: One React app, and the map is it
+
+**Decision.** The browser side is one React and TypeScript program with React
+Flow for the map, built by Vite and embedded in the binary. templ, HTMX and
+Alpine are gone, and so are the old day, calendar and statistics pages.
+
+**Forced by.** The owner's requirement that tracking, checklists, calendar and
+dashboards live *in* the map and not beside it. A habit row, a board or a week
+grid has to be the same thing on a card, on its own page and on the phone. D-022
+was right about a list with checkboxes; this is no longer that.
+
+**Cost.** A Node stage in the Docker build and an npm tree to keep current. Still
+one binary, one process and one file.
+
+---
+
+## D-027: A test suite, run against the real thing
+
+**Decision.** Go tests run the rules on a real temporary database, and speak to
+fakes only where the other end is someone else's server (Telegram, CalDAV).
+Playwright journeys each start the built binary on an empty database and use the
+app as a person would. Accessibility and phone width are checked on every page.
+
+**Forced by.** The owner's request, and undo, sync and streaks being too tangled
+to check by hand.
+
+---
+
+## D-028: Silence is an answer
+
+**Decision.** Nothing Navi sends needs a typed reply, and nothing sent has to be
+answered. Open habits arrive as one evening list where each is a button. When the
+day closes, whatever was not tapped is settled by the habit's own setting:
+missed, or done for things rarely missed. Yesterday's list still works
+tomorrow. Follow-ups are capped per day and thin out when ignored. After a few
+misses it asks for a smaller version instead of the same thing louder.
+
+**Forced by.** Use. Being asked "did you do it?" got no reply on the days it was
+not done, because saying no is unpleasant, and none on the days it was, because
+saying yes is a chore. The record then had holes in both cases.
+
+**Cost.** A day off that was never marked reads as missed until corrected, which
+is one tap on any past day.
+
+---
+
+## D-029: Claude connects over MCP with one key
+
+**Decision.** `/mcp` serves the same rules as the app. Clients that can send a
+header use the access key; claude.ai signs in through a small OAuth server built
+in, whose only question is that same key. Every change is marked as Claude's.
+Changes to objects and tasks can be undone, and there is no permanent delete.
+
+**Forced by.** Claude cannot pass an emailed PIN, and claude.ai cannot send a
+custom header.
+
+**Cost.** `/mcp`, `/oauth` and `/.well-known` are outside Cloudflare Access, so
+the key is their whole protection. "Sign out connected apps" revokes the tokens.
+
+---
+
+## D-030: Apple Calendar through one calendar of its own
+
+**Decision.** Two-way sync covers a single calendar, "Navi". Every other calendar
+is read and shown and never written. Writes are conditional on the version last
+seen, both sides' edits merge by field, the losing value of a true conflict is
+kept, and a sudden mass deletion stops the sync until it is accepted. Supersedes
+D-018's order and drops Google sync.
+
+**Forced by.** The calendars that already exist matter more than this program.

@@ -213,6 +213,10 @@ carrying no `reconciled_at` is invisible to it no matter how old, which is how
 "not by the clock passing midnight" is enforced structurally rather than by a
 guard someone has to remember.
 
+**Amended.** The check-in asks about everything since yesterday's local midnight,
+not today's. A 22:00 reminder comes after a 21:00 check-in, and with a range of
+one day no check-in ever asked about it, so it could never become `missed`.
+
 Two consequences that were not obvious from the decision as written:
 
 - **"Awaiting" is not a status, it is a query.** No column was added for it. A
@@ -412,6 +416,8 @@ out would require pulling them apart.
 
 ## D-020: No test suite, but a health endpoint
 
+*The first half is superseded by [D-027](#d-027-a-test-suite-run-against-the-real-thing).*
+
 **Decision.** No automated tests, per the explicit requirement. `/healthz` reports
 per-loop last-tick times and overdue pending count.
 
@@ -466,6 +472,8 @@ OpenAI-compatible HTTP client and this design would have hand-rolled that anyway
 
 ## D-022: Server-rendered HTML with HTMX, not a single-page application
 
+*Superseded by [D-026](#d-026-one-react-app-and-the-map-is-it).*
+
 **Decision.** `a-h/templ` templates rendered server-side, HTMX for interaction,
 Alpine.js for local state, uPlot for charts. The PWA manifest and service worker
 are hand-written. No React, no build step beyond `templ generate`.
@@ -516,6 +524,10 @@ against extra moving parts. The tension is real and resolves cleanly: they are
 sidecars, not components. Nothing in the fire path reads them, scraping is pull-
 based so a dead Prometheus cannot block the app, and if both die every reminder
 still fires. That is the same degradation rule as everything else here.
+
+**Update, 2026-12-23.** Both containers and navi's dashboards moved to the
+server-monitoring repository, which watches the whole host. The metrics and the
+reasoning above are unchanged.
 
 ---
 
@@ -575,3 +587,100 @@ feature in this document — waits for three phases it does not otherwise
 depend on technically. Accepted for the same reason P5 waits: better to build
 it once, on real data, than to build it early and have its first weeks of
 output misdiagnose the design.
+
+---
+
+## D-026: One React app, and the map is it
+
+**Decision.** The browser side is one React and TypeScript program with React
+Flow for the map, built by Vite and embedded in the binary. templ, HTMX and
+Alpine are gone, and so are the old day, calendar and statistics pages.
+
+**Forced by.** The owner's requirement that tracking, checklists, calendar and
+dashboards live *in* the map and not beside it. A habit row, a board or a week
+grid has to be the same thing on a card, on its own page and on the phone. D-022
+was right about a list with checkboxes; this is no longer that.
+
+**Cost.** A Node stage in the Docker build and an npm tree to keep current. Still
+one binary, one process and one file.
+
+---
+
+## D-027: A test suite, run against the real thing
+
+**Decision.** Go tests run the rules on a real temporary database, and speak to
+fakes only where the other end is someone else's server (Telegram, CalDAV).
+Playwright journeys each start the built binary on an empty database and use the
+app as a person would. Accessibility and phone width are checked on every page.
+
+**Forced by.** The owner's request, and undo, sync and streaks being too tangled
+to check by hand.
+
+---
+
+## D-028: Silence is an answer
+
+**Decision.** Nothing Navi sends needs a typed reply, and nothing sent has to be
+answered. Open habits arrive as one evening list where each is a button. When the
+day closes, whatever was not tapped is settled by the habit's own setting:
+missed, or done for things rarely missed. Yesterday's list still works
+tomorrow. Follow-ups are capped per day and thin out when ignored. After a few
+misses it asks for a smaller version instead of the same thing louder.
+
+**Forced by.** Use. Being asked "did you do it?" got no reply on the days it was
+not done, because saying no is unpleasant, and none on the days it was, because
+saying yes is a chore. The record then had holes in both cases.
+
+**Cost.** A day off that was never marked reads as missed until corrected, which
+is one tap on any past day.
+
+---
+
+## D-029: Claude connects over MCP with one key
+
+**Decision.** `/mcp` serves the same rules as the app. Clients that can send a
+header use the access key; claude.ai signs in through a small OAuth server built
+in, whose only question is that same key. Every change is marked as Claude's.
+Changes to objects and tasks can be undone, and there is no permanent delete.
+
+**Forced by.** Claude cannot pass an emailed PIN, and claude.ai cannot send a
+custom header.
+
+**Cost.** `/mcp`, `/oauth` and `/.well-known` are outside Cloudflare Access, so
+the key is their whole protection. "Sign out connected apps" revokes the tokens.
+
+---
+
+## D-030: Apple Calendar through one calendar of its own
+
+**Decision.** Two-way sync covers a single calendar, "Navi". Every other calendar
+is read and shown and never written. Writes are conditional on the version last
+seen, both sides' edits merge by field, the losing value of a true conflict is
+kept, and a sudden mass deletion stops the sync until it is accepted. Supersedes
+D-018's order and drops Google sync.
+
+**Forced by.** The calendars that already exist matter more than this program.
+
+---
+
+## D-031: Telegram runs in its own service
+
+**Decision.** Everything that speaks the Bot API lives in telegram-service, a
+separate repository and container. navi's `internal/transport/telegram` is a
+client: it sends with one `POST /messages`, and receives chat messages on
+`POST /internal/messages`. A button tap is resolved by the service calling
+`/api/occurrences/{id}/resolve` and `/snooze`, so there is still one state machine
+(D-014). Buttons whose meaning only navi knows, such as the evening list, are sent
+as opaque data. A tap on one goes to `POST /internal/buttons`, and the answer says
+what the message should show next.
+
+**Forced by.** Splitting messaging out so it can be deployed and reused on its
+own. navi no longer holds the bot token, which also closes a leak: a failed
+request's error carried the Bot API URL, token included, into the log.
+
+**Cost.** A second container in the fire path. If it is down nothing is delivered;
+the claim is released and retried exactly as for a Telegram outage. The service
+also calls `/api` directly over the container network, where there is no
+authentication, so that network has to stay private. Updates arrive only by webhook,
+so buttons need the tunnel; polling went with the old adapter. Typed commands are
+answered from the message queue, within about two seconds.

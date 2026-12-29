@@ -14,6 +14,7 @@ type Conversation struct {
 	ExternalID *string
 	ContextRef *string
 	CreatedAt  string
+	HandledAt  *string
 }
 
 type Goal struct {
@@ -105,4 +106,5 @@ type Occurrence struct {
 	GenerationPass     int64
 	CreatedAt          string
 	MessageBasis       *string
+	OriginalStartsAt   *string
 }

@@ -79,6 +79,10 @@ func toDomainOccurrence(row sqlc.Occurrence) (domain.Occurrence, error) {
 	if err != nil {
 		return domain.Occurrence{}, fmt.Errorf("occurrence %s ends_at: %w", row.ID, err)
 	}
+	originalStartsAt, err := parseTimePtr(row.OriginalStartsAt)
+	if err != nil {
+		return domain.Occurrence{}, fmt.Errorf("occurrence %s original_starts_at: %w", row.ID, err)
+	}
 	notifiedAt, err := parseTimePtr(row.NotifiedAt)
 	if err != nil {
 		return domain.Occurrence{}, fmt.Errorf("occurrence %s notified_at: %w", row.ID, err)
@@ -107,6 +111,7 @@ func toDomainOccurrence(row sqlc.Occurrence) (domain.Occurrence, error) {
 		ItemID:             row.ItemID,
 		StartsAt:           startsAt,
 		EndsAt:             endsAt,
+		OriginalStartsAt:   originalStartsAt,
 		Status:             domain.Status(row.Status),
 		IsOverride:         row.IsOverride != 0,
 		ParentOccurrenceID: row.ParentOccurrenceID,

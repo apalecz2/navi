@@ -58,6 +58,7 @@ It cannot stop a reminder from firing.
 
   all external access via cloudflared tunnel
   /api and /app behind Cloudflare Access; /webhook/telegram behind a shared secret
+  telegram-service is the process between Telegram and both adapters (D-031)
              │
              ▼
        Litestream ──▶ Cloudflare R2 (continuous backup)
@@ -65,14 +66,14 @@ It cannot stop a reminder from firing.
 
 ## Processes
 
-One container, one static binary, several goroutines. There is no queue, no worker
+One container, one static binary, several goroutines. There is no queue service, no worker
 pool, and no second replica, because a single user generates a few hundred writes
 a day and every added moving part is another thing that can silently stop.
 
 | Task | Interval | Responsibility |
 |---|---|---|
 | **HTTP API** | n/a | REST endpoints, action callbacks, `.ics` feed, static web app |
-| **Inbound adapter** | polling or webhook | Normalizes incoming messages, hands them to the agent |
+| **Inbound adapter** | on request | Records incoming messages in `conversations`; the agent works through the ones with no `handled_at`, so a restart loses none |
 | **Materializer** | nightly, plus on demand | Expands item schedules into occurrence rows 30 days ahead |
 | **Scheduler** | 30s | Claims due occurrences, sends notifications, marks `notified` |
 | **Copywriter** | 60s | Generates occurrence message text on a two-pass schedule |
@@ -91,6 +92,7 @@ type Loop struct {
     Name     string
     Interval time.Duration
     Tick     func(context.Context) error
+    MaxTick  time.Duration // how long one tick may run before /healthz calls it stalled
 }
 
 func (s *Supervisor) run(ctx context.Context, l Loop) {
@@ -221,11 +223,6 @@ type Transport interface {
 
     // Send returns the transport's own message id.
     Send(ctx context.Context, msg Outbound) (externalID string, err error)
-
-    // Receive streams inbound messages until ctx is cancelled. Transports that
-    // poll and transports that are fed by a webhook both satisfy this; the
-    // difference is confined to the adapter.
-    Receive(ctx context.Context) (<-chan IncomingMessage, error)
 }
 
 type Outbound struct {
@@ -234,15 +231,11 @@ type Outbound struct {
     Actions   []Action
     SubjectID string // what the Actions act on; an occurrence id today
     Priority  Priority
-    ThreadRef string
 }
 
 type Capabilities struct {
-    SupportsActions                   bool
-    SupportsNativeNotificationActions bool
-    SupportsRichText                  bool
-    SupportsMessageEditing            bool
-    MaxBodyLength                     int
+    SupportsActions bool
+    MaxBodyLength   int
 }
 
 type Action struct {
@@ -252,17 +245,17 @@ type Action struct {
 }
 
 type IncomingMessage struct {
-    SenderID   string
-    Text       string
-    Transport  string
-    ExternalID string
-    ReplyTo    string
-    ReceivedAt time.Time
+    ConversationID string // the conversations row it was recorded as
+    SenderID       string
+    Text           string
+    Transport      string
+    ExternalID     string
+    ReceivedAt     time.Time
 }
 ```
 
 `Send` takes a struct rather than a parameter list because Go has no default
-arguments and most calls set two of the five fields. The zero values are the
+arguments and most calls set two of the fields. The zero values are the
 defaults.
 
 An `Action` names what it does and nothing about how it travels. *How* an action
@@ -275,19 +268,11 @@ the shared vocabulary and made every caller responsible for signing.
 
 `SubjectID` is how the action id gets something to act on. An `Action` says what
 it does, and the occurrence it does it to has to travel somewhere: `Arg` is
-spoken for by the snooze delta and `ThreadRef` means a thread, so neither can
-carry it. It is empty on a message with nothing resolvable behind it — a
+spoken for by the snooze delta. It is empty on a message with nothing resolvable behind it — a
 conversational reply — and an adapter renders no actions in that case even if
 `Actions` is non-empty, which is what keeps a reply keyboard-free with no branch
 on why it was sent. The vocabulary does not say the value is an occurrence id,
 because a transport that can only carry a URL signs it into one instead.
-
-`SupportsMessageEditing` is what N6's fallback branches on. The outcome of a tap
-is folded into the message the button was attached to rather than pushed after
-it, so a resolved reminder leaves one message in the chat instead of two; a
-transport that cannot edit sends the short confirmation. That is a capability
-question and never a name question (T5), which is why it is a flag rather than an
-`if` inside one adapter.
 
 Callers branch on `capabilities`, never on `name`. A transport without action
 support renders a numbered plain-text list that the agent parses from the reply,
@@ -355,19 +340,17 @@ services:
       - DATABASE_PATH=/data/navi.db
       - NOTIFY_TRANSPORT=telegram
       - CHAT_TRANSPORT=telegram
-      - TELEGRAM_BOT_TOKEN=...
-      - TELEGRAM_WEBHOOK_SECRET=...
-      - ALLOWED_SENDER_ID=...
+      - TELEGRAM_SERVICE_URL=http://telegram-service:8000
+      - TELEGRAM_SERVICE_TOKEN=...
       - LITESTREAM_REPLICA_URL=s3://...r2...
 
   cloudflared:
-    # existing service, add an ingress rule for navi:8000
-
-  prometheus:
-    # scrapes navi:8000/metrics, 15s interval, 90d retention
-  grafana:
-    # dashboards in ./grafana/dashboards, provisioned from the repo
+    # existing service, add ingress rules for navi:8000 and, for
+    # /webhook/telegram, telegram-service:8000
 ```
+
+Prometheus (scrapes `navi:8000/metrics` every 15s, 90d retention) and Grafana run
+from the separate server-monitoring repository, which also holds navi's dashboards.
 
 The image is built from `scratch`, since a `CGO_ENABLED=0` binary needs nothing
 underneath it but CA certificates and zoneinfo, and both are embedded — the
@@ -379,8 +362,8 @@ boundary.
 Litestream runs as the container entrypoint wrapping the app process, which is
 the standard pattern and avoids a second service.
 
-The bot token and the webhook secret are borrowed credentials and come from the
-environment. The calendar path token is one this deployment owns rather than
+The bot token and the webhook secret are borrowed credentials and live in
+telegram-service's environment, not navi's (D-031). The calendar path token is one this deployment owns rather than
 borrows, so per D10 it is generated into `/data` on first run when absent. Nothing
 that signs or authorizes may have a compiled-in or committed default value: a
 default signing key is indistinguishable from no signing key, and it is the
@@ -477,17 +460,16 @@ Exported on `/metrics` in Prometheus format, scraped locally, rendered in Grafan
 | `navi_copywriter_fallback_total` | counter | How often reminders actually go out as plain titles |
 | `navi_materializer_horizon_days` | gauge | Catches a thinning horizon before the sweeper does |
 | `navi_inbound_messages_accepted_total{transport}` | counter | Messages actually recorded to conversations — not webhook calls, so a Telegram retry that hit the dedup path does not inflate this |
-| `navi_inbound_messages_dropped_total{reason}` | counter | Messages rejected before being recorded; `reason="allowlist"` is the only value as of P1 (D8) |
+| `navi_inbound_messages_dropped_total{reason}` | counter | Exported by telegram-service: `allowlist` (D8) and `callback_decode`. Navi drops nothing it has accepted |
 
 The `llm_calls` table and the model metrics overlap deliberately. The table is the
 90-day analytical record you write SQL against; the metrics are the live series
 you look at. Neither replaces the other, and the table's retention policy is why
 the counters exist.
 
-Structured logging via `log/slog` to stdout, JSON in the container. No log
-aggregation stack — `docker logs` and a Grafana dashboard is the correct amount of
-machinery for one user on one box, and adding Loki here would contradict D-019 for
-no benefit.
+Structured logging via `log/slog` to stdout, JSON in the container. navi ships no
+log aggregation of its own (D-019); the server-monitoring stack collects the logs of
+every container on the host, this one included.
 
 ## Failure modes
 
@@ -498,6 +480,7 @@ Each row states what breaks, what the user notices, and what the system does.
 | Model provider down | Reminders arrive as plain titles; agent cannot process new requests | Copywriter gives up after the attempt cap and leaves text null; scheduler is unaffected; inbound messages get an explicit apology rather than silence |
 | Copywriter falls behind | Some reminders arrive as plain titles | Fallback in the scheduler, `generation_attempts` bounds the retries |
 | Telegram unreachable | No notification arrives and the agent cannot be messaged | Occurrence stays `pending`, retried on the next tick; reconciliation queues its message and sends on recovery; the web app is unaffected and remains the working surface |
+| telegram-service down | Same as Telegram unreachable; button taps do nothing | Sends fail and are retried on the next tick, and Telegram redelivers inbound updates once the service is back |
 | Container restarts | Brief gap | Occurrences overdue under the threshold fire immediately; older ones go to reconciliation rather than firing a backlog |
 | Cloudflare Tunnel down | No web app | Local firing continues, and outbound Telegram is unaffected because it dials out. Inbound depends on the adapter mode: webhook delivery stalls until Telegram's retries succeed, `getUpdates` long-polling does not care at all |
 | Materializer misses a night | Occurrences thin out beyond the horizon | Hourly sweeper detects a horizon shorter than 25 days and re-runs |

@@ -1,6 +1,6 @@
 // Package supervisor runs the background loops.
 //
-// Five loops with independent intervals live in this one process rather than in
+// Several loops with independent intervals live in this one process rather than in
 // five containers (D-019), so the tradeoff this package exists to manage is that
 // a crash in one loop must not take down the others. Two details carry that:
 //
@@ -41,6 +41,10 @@ type Loop struct {
 	Name     string
 	Interval time.Duration
 	Tick     func(context.Context) error
+
+	// MaxTick is how long one tick can legitimately run when that is longer than
+	// a few intervals. Zero when it is not.
+	MaxTick time.Duration
 }
 
 // Supervisor owns the loop goroutines.
@@ -64,7 +68,7 @@ func New(log *slog.Logger, h *health.Registry, m *metrics.Metrics) *Supervisor {
 func (s *Supervisor) Register(loops ...Loop) {
 	for _, l := range loops {
 		s.loops = append(s.loops, l)
-		s.health.Register(l.Name, l.Interval)
+		s.health.Register(l.Name, l.Interval, l.MaxTick)
 		s.metrics.RegisterLoop(l.Name)
 	}
 }

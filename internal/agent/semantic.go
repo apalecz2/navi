@@ -49,12 +49,11 @@ func (t *Tools) resolveCreateZone(ctx context.Context, args CreateItemArgs) (*ti
 		}
 		return loc, *args.TZ, nil
 	}
-	if name, ok, err := t.store.CurrentTZ(ctx); err == nil && ok {
-		if loc, err := schedule.LoadLocation(name); err == nil {
-			return loc, name, nil
-		}
+	loc, err := t.localZone(ctx)
+	if err != nil {
+		return nil, "", err
 	}
-	return t.defaultTZ, t.defaultTZ.String(), nil
+	return loc, loc.String(), nil
 }
 
 // zoneFor answers the same question for a live item, matching
@@ -63,11 +62,9 @@ func (t *Tools) resolveCreateZone(ctx context.Context, args CreateItemArgs) (*ti
 // Layer 2 validates a schedule against the same zone the materializer will
 // actually place it in.
 func (t *Tools) zoneFor(ctx context.Context, item domain.Item) (*time.Location, error) {
-	zones := schedule.Zones{Fallback: t.defaultTZ}
-	if name, ok, err := t.store.CurrentTZ(ctx); err == nil && ok {
-		if loc, err := schedule.LoadLocation(name); err == nil {
-			zones.Device = loc
-		}
+	zones, err := schedule.LoadZones(ctx, t.store, t.defaultTZ)
+	if err != nil {
+		return nil, err
 	}
 	return zones.For(item)
 }

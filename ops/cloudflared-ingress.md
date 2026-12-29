@@ -35,44 +35,50 @@ resolve `navi`, and the rule's `service:` must be `http://localhost:8010`.
 
 ## 2. Ingress rules
 
+The app answers on every path, so the tunnel passes everything except Telegram's
+webhook and two paths meant only for the container network:
+
 ```yaml
 ingress:
+  # Telegram's webhook goes to telegram-service, not to navi (D-031).
   - hostname: navi.example.com
-    path: ^/(app|api|calendar|webhook|healthz)(/.*)?$
-    service: http://navi:8000
+    path: ^/webhook/telegram$
+    service: http://telegram-service:8000
 
-  # Everything else on this hostname, including /metrics, is refused at the
-  # edge.
+  # Refused at the edge.
   - hostname: navi.example.com
+    path: ^/(metrics|internal)(/.*)?$
     service: http_status:404
+
+  - hostname: navi.example.com
+    service: http://navi:8000
 
   - service: http_status:404
 ```
 
-`/metrics` is excluded deliberately. It carries no secrets, but it describes
-usage patterns in detail — when reminders fire, how often, how much the models
-are being called — and Prometheus scrapes it over the container network, so
-nothing needs it from outside the host. Litestream's own metrics (session 7)
-are on a separate port, `navi:9200`, which is never named in the `service:`
-line above at all — there is no path that could reach it through this
-ingress, the same exclusion `/metrics` gets, for the same reason.
+`/internal/*` is refused because only telegram-service calls it, over the
+container network. `/metrics` describes usage in detail and Prometheus scrapes it
+over the same network, so nothing outside the host needs it. Litestream's metrics
+are on `navi:9200`, which no rule here can reach.
 
 ## 3. Protection per path
 
-Set up in the Cloudflare dashboard, not here. From
-[docs/03-architecture.md](../docs/03-architecture.md#deployment):
+Set up in the Cloudflare dashboard, not here. **Navi has no login of its own:
+Access is the login.** Cover the whole hostname, then let through only what has
+its own credential:
 
 | Path | Protection |
 |---|---|
-| `/app/*`, `/api/*` | Cloudflare Access, one-time PIN |
-| `/calendar/*.ics` | Long random path token |
-| `/webhook/*` | Transport-specific shared secret |
-| `/healthz` | Open |
+| everything, including `/` and `/api/*` | Cloudflare Access, one-time PIN |
+| `/mcp` | Bypass Access: needs the access key or a token from it |
+| `/oauth/*`, `/.well-known/oauth-*` | Bypass Access: how Claude signs in; approving asks for the access key |
+| `/calendar/*` (the feed, not the `/calendar` page) | Bypass Access: long random path token |
+| `/webhook/telegram` | Bypass Access: goes to telegram-service, which checks a shared secret and the sender allowlist |
+| `/healthz` | Bypass Access: open |
 
 **`/calendar` is live (session 24) and must stay outside Access.** The ingress
-regex already matches it, so no rule changes, but the Access applications created
-below cover `/app` and `/api` only: Google and Apple fetch the feed from their own
-servers and cannot do the PIN flow. Its only credential is the path token, which
+rules already match it. Google and Apple fetch the feed from their own servers and
+cannot do the PIN flow. Its only credential is the path token, which
 is `calendar_token` in the data directory (generated on first run, never logged;
 the request logger prints `/calendar/[redacted]`). The URL to subscribe to is
 `https://<host>/calendar/<contents of that file>.ics`. To rotate it: delete the
@@ -87,15 +93,6 @@ Notification actions do not appear in this table. A button tap arrives as a
 callback query on `/webhook/telegram`, already authenticated by the shared secret
 and already filtered by the sender allowlist (D8, D-006). There is no
 session-less public action path in this service.
-
-`/healthz`, `/webhook/telegram`, the `/api` resolve, snooze and `GET /api/today`
-routes and — since session 20 — the `/app` day view exist today. The ingress
-regex above already matches `/app`, `/app/` and everything under it, so no rule
-changes; what must be true is that the Access policy for `/app/*` is applied in
-the dashboard (it is the same policy as `/api/*`). The web manifest is fetched
-with credentials (`crossorigin="use-credentials"`) so Access does not redirect it
-to the login page. The remaining routes (calendar, stats) are listed so the
-ingress rule does not need revisiting as each one lands.
 
 ### Dashboard walkthrough: Access with an emailed one-time PIN
 
@@ -114,43 +111,48 @@ your hostname and `you@example.com` with your email.
    - Leave Require/Exclude empty. Session duration: pick e.g. 1 month, so you
      are not re-prompted constantly on the phone. Save.
    Nothing else can match: an address not on the list is never sent a code.
-4. **Create the application for `/app`.** *Access controls → Applications →
-   Add an application → Self-hosted*.
-   - Application name: `navi-app`
+4. **Create the application for the whole hostname.** *Access controls →
+   Applications → Add an application → Self-hosted*.
+   - Application name: `navi`
    - Session duration: 1 month
-   - *Add public hostname*: Domain `navi.example.com`, Path `app`
-     (and add a second entry with Path `app/*` if the dashboard does not match
-     subpaths for you).
+   - *Add public hostname*: Domain `navi.example.com`, Path empty.
    - Policies: select `navi-owner-only`.
-   - Login methods: untick everything but *One-time PIN*; skip the "instant auth"
-     option.
+   - Login methods: untick everything but *One-time PIN*.
    - Save.
-5. **Create the application for `/api`.** Same again: name `navi-api`, hostname
-   `navi.example.com`, Path `api` (and `api/*`), policy `navi-owner-only`.
-   (Alternatively add both paths as destinations of one application. Either works.)
-6. **Do not cover `/webhook`, `/healthz` or `/calendar`.** Telegram cannot pass an
-   email PIN, so `/webhook/telegram` has to stay outside Access; it is protected
-   by its shared secret and the sender allowlist. Access only guards the paths
-   you named, so leaving them out is the whole configuration. Do not create a
-   hostname-wide application.
+5. **Create the bypass policy.** *Policies → Add a policy*: name `navi-bypass`,
+   Action **Bypass**, Include selector **Everyone**.
+6. **Create a second application for the paths that carry their own key.** Name
+   `navi-open`, policy `navi-bypass`, and these destinations on
+   `navi.example.com`: `mcp`, `oauth/*`, `.well-known/*`, `calendar/*`,
+   `healthz` and `webhook/telegram`. Cloudflare applies the most specific path, so
+   everything else still asks for the PIN. Telegram cannot pass it: telegram-service
+   protects the webhook with a shared secret and the sender allowlist.
 7. **Add the tunnel's public hostname.** *Networks → Tunnels →* your tunnel →
    *Edit → Published application routes (Public Hostname) → Add*:
-   Hostname `navi.example.com`, Service type `HTTP`, URL `navi:8000`. If you
+   Hostname `navi.example.com`, Service type `HTTP`, URL `navi:8000`.
+   Then add a second route and put it **above** that one: the same hostname,
+   Path `webhook/telegram`, URL `telegram-service:8000`. Add two more above it
+   for the same hostname, Paths `^/metrics` and `^/internal`, both with Service
+   type `HTTP_STATUS`, URL `404`. If you
    manage ingress through a local `config.yml` instead, use the rules in
    section 2 and skip this step. Save.
 8. **Verify, once, by hand.**
-   - Private window → `https://navi.example.com/app/`: you should land on a
+   - Private window → `https://navi.example.com/`: you should land on a
      Cloudflare login asking for an email. Enter yours, then the 6-digit code
      from your inbox (check spam; codes expire after 10 minutes). You should
-     then see the day view.
-   - `curl -i https://navi.example.com/api/today` with no cookie: expect a
+     then see the app.
+   - `curl -i https://navi.example.com/mcp`: expect `401` from Navi, not a
+     redirect.
+   - `curl -i https://navi.example.com/api/ws/state` with no cookie: expect a
      `302` to `cloudflareaccess.com` (or `403`), **not** JSON.
    - `curl -i https://navi.example.com/metrics`: expect `404`.
+   - `curl -i -X POST https://navi.example.com/internal/messages`: expect `404`.
    - `curl -i https://navi.example.com/healthz`: expect `200`.
    - Telegram: send the bot a message; it should still reply (the webhook
      is unaffected).
-9. **Set the Telegram webhook** only after steps 4–8 pass, to
-   `https://navi.example.com/webhook/telegram`.
+9. **Set the Telegram webhook**, after steps 4–8 pass, to
+   `https://navi.example.com/webhook/telegram`, with telegram-service's
+   `TELEGRAM_WEBHOOK_SECRET` as its `secret_token`.
 
 Tip: if the installed PWA ever shows a login page instead of the app, open it
 once in the browser to refresh the Access session; the manifest is already

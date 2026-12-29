@@ -15,7 +15,7 @@ INSERT INTO conversations (
 ) VALUES (
   ?, ?, ?, ?, ?, ?, ?, ?, ?
 )
-RETURNING id, role, content, tool_calls, tool_call_id, transport, external_id, context_ref, created_at
+RETURNING id, role, content, tool_calls, tool_call_id, transport, external_id, context_ref, created_at, handled_at
 `
 
 type CreateConversationParams struct {
@@ -53,12 +53,26 @@ func (q *Queries) CreateConversation(ctx context.Context, arg CreateConversation
 		&i.ExternalID,
 		&i.ContextRef,
 		&i.CreatedAt,
+		&i.HandledAt,
 	)
 	return i, err
 }
 
+const deleteConversationsOlderThan = `-- name: DeleteConversationsOlderThan :execrows
+DELETE FROM conversations
+WHERE created_at < ?
+`
+
+func (q *Queries) DeleteConversationsOlderThan(ctx context.Context, createdAt string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteConversationsOlderThan, createdAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getConversation = `-- name: GetConversation :one
-SELECT id, role, content, tool_calls, tool_call_id, transport, external_id, context_ref, created_at FROM conversations
+SELECT id, role, content, tool_calls, tool_call_id, transport, external_id, context_ref, created_at, handled_at FROM conversations
 WHERE id = ?
 `
 
@@ -75,12 +89,13 @@ func (q *Queries) GetConversation(ctx context.Context, id string) (Conversation,
 		&i.ExternalID,
 		&i.ContextRef,
 		&i.CreatedAt,
+		&i.HandledAt,
 	)
 	return i, err
 }
 
 const getConversationByTransportExternalID = `-- name: GetConversationByTransportExternalID :one
-SELECT id, role, content, tool_calls, tool_call_id, transport, external_id, context_ref, created_at FROM conversations
+SELECT id, role, content, tool_calls, tool_call_id, transport, external_id, context_ref, created_at, handled_at FROM conversations
 WHERE transport = ? AND external_id = ?
 `
 
@@ -102,6 +117,7 @@ func (q *Queries) GetConversationByTransportExternalID(ctx context.Context, arg 
 		&i.ExternalID,
 		&i.ContextRef,
 		&i.CreatedAt,
+		&i.HandledAt,
 	)
 	return i, err
 }
@@ -168,8 +184,52 @@ func (q *Queries) LatestContextRef(ctx context.Context, contextRef *string) (*st
 	return context_ref, err
 }
 
+const listConversationHistory = `-- name: ListConversationHistory :many
+SELECT id, role, content, tool_calls, tool_call_id, transport, external_id, context_ref, created_at, handled_at FROM conversations
+WHERE role <> 'user' OR handled_at IS NOT NULL
+ORDER BY created_at DESC, id DESC
+LIMIT ?
+`
+
+// ListConversationHistory is what a turn is shown of the turns before it. A user
+// row still waiting is left out: it is either the message being answered, which
+// the caller appends itself, or a later one whose turn has not come.
+func (q *Queries) ListConversationHistory(ctx context.Context, limit int64) ([]Conversation, error) {
+	rows, err := q.db.QueryContext(ctx, listConversationHistory, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Conversation{}
+	for rows.Next() {
+		var i Conversation
+		if err := rows.Scan(
+			&i.ID,
+			&i.Role,
+			&i.Content,
+			&i.ToolCalls,
+			&i.ToolCallID,
+			&i.Transport,
+			&i.ExternalID,
+			&i.ContextRef,
+			&i.CreatedAt,
+			&i.HandledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRecentConversations = `-- name: ListRecentConversations :many
-SELECT id, role, content, tool_calls, tool_call_id, transport, external_id, context_ref, created_at FROM conversations
+SELECT id, role, content, tool_calls, tool_call_id, transport, external_id, context_ref, created_at, handled_at FROM conversations
 ORDER BY created_at DESC, id DESC
 LIMIT ?
 `
@@ -193,6 +253,7 @@ func (q *Queries) ListRecentConversations(ctx context.Context, limit int64) ([]C
 			&i.ExternalID,
 			&i.ContextRef,
 			&i.CreatedAt,
+			&i.HandledAt,
 		); err != nil {
 			return nil, err
 		}
@@ -205,4 +266,44 @@ func (q *Queries) ListRecentConversations(ctx context.Context, limit int64) ([]C
 		return nil, err
 	}
 	return items, nil
+}
+
+const markMessageHandled = `-- name: MarkMessageHandled :exec
+UPDATE conversations SET handled_at = ?
+WHERE id = ? AND handled_at IS NULL
+`
+
+type MarkMessageHandledParams struct {
+	HandledAt *string
+	ID        string
+}
+
+func (q *Queries) MarkMessageHandled(ctx context.Context, arg MarkMessageHandledParams) error {
+	_, err := q.db.ExecContext(ctx, markMessageHandled, arg.HandledAt, arg.ID)
+	return err
+}
+
+const nextWaitingMessage = `-- name: NextWaitingMessage :one
+SELECT id, role, content, tool_calls, tool_call_id, transport, external_id, context_ref, created_at, handled_at FROM conversations
+WHERE role = 'user' AND handled_at IS NULL AND transport IS NOT NULL
+ORDER BY created_at, id
+LIMIT 1
+`
+
+func (q *Queries) NextWaitingMessage(ctx context.Context) (Conversation, error) {
+	row := q.db.QueryRowContext(ctx, nextWaitingMessage)
+	var i Conversation
+	err := row.Scan(
+		&i.ID,
+		&i.Role,
+		&i.Content,
+		&i.ToolCalls,
+		&i.ToolCallID,
+		&i.Transport,
+		&i.ExternalID,
+		&i.ContextRef,
+		&i.CreatedAt,
+		&i.HandledAt,
+	)
+	return i, err
 }

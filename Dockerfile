@@ -12,6 +12,14 @@
 
 FROM litestream/litestream:0.3.13 AS litestream
 
+# The app is built here and embedded in the binary, so nothing of Node ships.
+FROM node:22-alpine AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
+
 FROM golang:1.25-alpine AS build
 
 RUN apk add --no-cache ca-certificates
@@ -24,6 +32,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
+COPY --from=web /web/dist ./web/dist
 
 # -trimpath keeps build paths out of the binary; -s -w drops the symbol table
 # and DWARF, which this deployment has no use for.
@@ -32,9 +41,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/navi ./
 
 FROM scratch
 
-# Nothing dials out yet. The bundle is here because the session that adds the
-# Telegram client would otherwise spend its first hour on an x509 error in a
-# container with no shell to debug it.
+# Telegram and iCloud are both reached over TLS.
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 
 COPY --from=build /out/navi /navi

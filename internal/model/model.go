@@ -195,7 +195,7 @@ type Client struct {
 // empty in development, in which case every call fails at the provider with
 // an authentication error classified KindUnavailable — there is no
 // preflight check, on the same reasoning telegram.New gives for not
-// checking its bot token at construction.
+// checking its token at construction.
 func New(log *slog.Logger, routing *Routing, apiKey string, st Store, m Metrics) *Client {
 	return &Client{
 		log:     log,

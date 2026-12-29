@@ -1,9 +1,9 @@
 // Package secrets generates and persists the credentials this deployment owns
 // rather than borrows.
 //
-// The distinction is the whole point. The Telegram bot token and the webhook
-// secret are issued by someone else and arrive through the environment; they
-// are config. A calendar path token is minted here, has no issuer, and would
+// The distinction is the whole point. The model API key and the
+// telegram-service token are set outside this process and arrive through the
+// environment; they are config. A calendar path token is minted here, has no issuer, and would
 // otherwise be tempting to give a default value — which is the failure that
 // survives being copied to a second machine, because a default signing key is
 // indistinguishable from no signing key at all (D10, D9).
@@ -32,6 +32,10 @@ import (
 // CalendarTokenFile is the file in the data directory holding the .ics feed's
 // path token.
 const CalendarTokenFile = "calendar_token"
+
+// AccessKeyFile holds the key Claude connects with. Deleting it and restarting
+// makes a new one.
+const AccessKeyFile = "access_key"
 
 // Bytes of entropy per generated secret. 32 bytes is 256 bits, which is beyond
 // argument for a value that appears in a URL path and is never rotated on a

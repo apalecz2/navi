@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -86,9 +87,21 @@ func (s *Store) CreateGoal(ctx context.Context, n domain.NewGoal, now time.Time)
 	}
 
 	var row sqlc.Goal
-	err := s.tx(ctx, func(q *sqlc.Queries) error {
+	err := s.txConn(ctx, func(q *sqlc.Queries, tx *sql.Tx) error {
 		var err error
-		row, err = q.CreateGoal(ctx, params)
+		if row, err = q.CreateGoal(ctx, params); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE goals SET scope_id = item_id WHERE id = ?`, row.ID); err != nil {
+			return err
+		}
+		obj := NewObject{ID: row.ID, Type: "goal", Title: row.Title}
+		if p, ok := ctx.Value(ctxPlace).(NewObject); ok {
+			obj.ParentID, obj.X, obj.Y, obj.Color = p.ParentID, p.X, p.Y, p.Color
+		} else if obj.ParentID, err = inboxTx(ctx, tx); err != nil {
+			return err
+		}
+		_, err = insertObjectTx(ctx, tx, obj)
 		return err
 	})
 	if err != nil {
@@ -103,7 +116,13 @@ func (s *Store) GetGoal(ctx context.Context, id string) (domain.Goal, error) {
 	if err != nil {
 		return domain.Goal{}, notFound("store: get goal", err)
 	}
-	return toDomainGoal(row)
+	g, err := toDomainGoal(row)
+	if err != nil {
+		return g, err
+	}
+	goals := []domain.Goal{g}
+	err = s.decorate(ctx, goals)
+	return goals[0], err
 }
 
 // ListGoals returns goals filtered to active or all, ordered deterministically.
@@ -128,7 +147,7 @@ func (s *Store) ListGoals(ctx context.Context, filter GoalFilter) ([]domain.Goal
 		}
 		goals = append(goals, g)
 	}
-	return goals, nil
+	return goals, s.decorate(ctx, goals)
 }
 
 // GoalPatch is a partial update_goal edit: a nil field leaves its column alone.
@@ -147,7 +166,7 @@ type GoalPatch struct {
 // internal/agent's (Layer 2), so this is only reached for an active goal.
 func (s *Store) UpdateGoal(ctx context.Context, id string, patch GoalPatch, now time.Time) (domain.Goal, error) {
 	var out domain.Goal
-	err := s.tx(ctx, func(q *sqlc.Queries) error {
+	err := s.txConn(ctx, func(q *sqlc.Queries, tx *sql.Tx) error {
 		current, err := q.GetGoal(ctx, id)
 		if err != nil {
 			return notFound("store: update goal", err)
@@ -185,6 +204,10 @@ func (s *Store) UpdateGoal(ctx context.Context, id string, patch GoalPatch, now 
 		})
 		if err != nil {
 			return notFound("store: update goal", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE objects SET title = ?, updated_at = ?, archived_at = CASE WHEN ? = 'abandoned' THEN ? END WHERE id = ?`,
+			row.Title, row.UpdatedAt, row.Status, row.UpdatedAt, row.ID); err != nil {
+			return err
 		}
 		out, err = toDomainGoal(row)
 		return err
@@ -332,14 +355,18 @@ func (p GoalProgress) Velocity(now time.Time, loc *time.Location) *float64 {
 
 // GoalProgressFor computes one goal's progress against loc (the person's zone).
 func (s *Store) GoalProgressFor(ctx context.Context, g domain.Goal, loc *time.Location) (GoalProgress, error) {
-	p := GoalProgress{Goal: g, ItemLinked: g.IsItemLinked()}
+	p := GoalProgress{Goal: g, ItemLinked: g.IsCounted()}
 
-	if g.IsItemLinked() {
+	if g.IsCounted() {
 		from, toExcl, err := domain.GoalPeriodBounds(g.PeriodStart, g.PeriodEnd, loc)
 		if err != nil {
 			return GoalProgress{}, err
 		}
-		p.Completed, err = s.CountCompletedChains(ctx, *g.ItemID, from, toExcl)
+		if g.ItemID != nil && (g.Metric == "" || g.Metric == "completions") {
+			p.Completed, err = s.CountCompletedChains(ctx, *g.ItemID, from, toExcl)
+		} else {
+			p.Completed, err = s.measure(ctx, g.Metric, g.ScopeID, from, toExcl)
+		}
 		if err != nil {
 			return GoalProgress{}, err
 		}
@@ -415,6 +442,12 @@ func (s *Store) EvaluateDueGoals(ctx context.Context, now time.Time, loc *time.L
 		if err != nil {
 			return res, fmt.Errorf("store: evaluate due goals: %w", err)
 		}
+
+		decorated := []domain.Goal{g}
+		if err := s.decorate(ctx, decorated); err != nil {
+			return res, err
+		}
+		g = decorated[0]
 
 		prog, err := s.GoalProgressFor(ctx, g, loc)
 		if err != nil {

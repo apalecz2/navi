@@ -14,6 +14,14 @@
 # Secrets.
 .env
 
+# The app, built from web/ and embedded. The placeholder keeps the Go build
+# working without it.
+/web/dist/*
+!/web/dist/.gitkeep
+/web/node_modules/
+/web/test-results/
+/web/playwright-report/
+
 # Local-only compose override (session 7) — the tracked template is
 # ops/docker-compose.drill.override.yml.example; copy it here to reproduce
 # the restore drill, never commit the copy itself.

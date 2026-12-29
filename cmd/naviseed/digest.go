@@ -25,7 +25,6 @@ import (
 	"github.com/aidenpaleczny/navi/internal/store"
 	"github.com/aidenpaleczny/navi/internal/transport"
 	"github.com/aidenpaleczny/navi/internal/transport/telegram"
-	"github.com/aidenpaleczny/navi/internal/web"
 )
 
 // dgMetrics reads the digest's counters back as numbers. It implements
@@ -252,10 +251,10 @@ func reportDigest(ctx context.Context, st *store.Store, table *defaults.Table, r
 	nine.Totals.Settled, nine.Totals.Completed, nine.Totals.Missed = 9, 8, 1
 	ten.Totals.Settled, ten.Totals.Completed, ten.Totals.Missed = 10, 8, 2
 	thin := digest.Settle(dgThin())
-	fmt.Printf("  form by settled chains  0 chains=%s, 9 settled=%s, 10 settled=%s (threshold stats.MinSettled=%d, the page's %d)  %s\n",
-		digest.Settle(dgEmpty()).Form, digest.Settle(nine).Form, digest.Settle(ten).Form, stats.MinSettled, web.MinSettled,
+	fmt.Printf("  form by settled chains  0 chains=%s, 9 settled=%s, 10 settled=%s (threshold stats.MinSettled=%d)  %s\n",
+		digest.Settle(dgEmpty()).Form, digest.Settle(nine).Form, digest.Settle(ten).Form, stats.MinSettled,
 		verdict(digest.Settle(dgEmpty()).Form == digest.FormNone && digest.Settle(nine).Form == digest.FormShort &&
-			digest.Settle(ten).Form == digest.FormFull && stats.MinSettled == web.MinSettled && web.MinSettled == 10))
+			digest.Settle(ten).Form == digest.FormFull && stats.MinSettled == 10))
 	shortMsg := thin.Message("")
 	fmt.Printf("  the short form          counts only: %q, no percent sign, says it is thin  %s\n",
 		strings.SplitN(shortMsg, "\n", 2)[0],
@@ -632,7 +631,7 @@ func reportDigest(ctx context.Context, st *store.Store, table *defaults.Table, r
 	if err != nil {
 		return err
 	}
-	chat := conversation.Confirmation("get_stats", res)
+	chat := conversation.Confirmation("get_stats", res, time.UTC)
 	toolJSON, _ := json.Marshal(res.Stats)
 	sumJSON, _ := json.Marshal(sum)
 

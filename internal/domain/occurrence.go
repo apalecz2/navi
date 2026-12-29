@@ -47,6 +47,10 @@ type Occurrence struct {
 	StartsAt time.Time
 	EndsAt   *time.Time // nil for instants, which is every reminder
 
+	// OriginalStartsAt is the time the schedule gave a row that was since moved
+	// on its own. Nil on a row that was never moved.
+	OriginalStartsAt *time.Time
+
 	Status Status
 
 	// IsOverride marks a row the materializer must not touch. It is the entire
@@ -85,6 +89,15 @@ type Occurrence struct {
 	CreatedAt time.Time
 }
 
+// SlotAt is the scheduled time this row stands for: where it was before it was
+// moved, or where it is.
+func (o Occurrence) SlotAt() time.Time {
+	if o.OriginalStartsAt != nil {
+		return *o.OriginalStartsAt
+	}
+	return o.StartsAt
+}
+
 // NotificationBody is the text a surface shows for an occurrence: the
 // copywriter's generated message when there is one, the plain item title when
 // there is not (N3).
@@ -115,7 +128,7 @@ func NotificationBody(messageText *string, title string) string {
 //
 // loc is the device zone (schedule.Zones.Local()), not the item's. K7's wording
 // says "the item's local timezone" and the code deliberately says otherwise:
-// the check-in gathers over [local midnight, now] in the device zone, so a
+// the check-in works in days of the device zone, so a
 // fixed-zone item several hours ahead would already be past its own end of day
 // at the moment it was asked, and would go missed on the next tick. The ask and
 // its deadline have to be in one frame or they disagree about which day they

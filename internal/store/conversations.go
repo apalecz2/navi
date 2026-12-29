@@ -170,6 +170,46 @@ func (s *Store) ListRecentConversations(ctx context.Context, limit int) ([]domai
 	if err != nil {
 		return nil, fmt.Errorf("store: list recent conversations: %w", err)
 	}
+	return toDomainConversations(rows)
+}
+
+// ListConversationHistory is the same list without the inbound messages that
+// are still waiting for their turn - what the agent is shown of earlier turns.
+func (s *Store) ListConversationHistory(ctx context.Context, limit int) ([]domain.Conversation, error) {
+	rows, err := s.read.ListConversationHistory(ctx, int64(limit))
+	if err != nil {
+		return nil, fmt.Errorf("store: list conversation history: %w", err)
+	}
+	return toDomainConversations(rows)
+}
+
+// NextWaitingMessage returns the oldest inbound message nothing has handled yet,
+// and whether there is one.
+func (s *Store) NextWaitingMessage(ctx context.Context) (domain.Conversation, bool, error) {
+	row, err := s.read.NextWaitingMessage(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Conversation{}, false, nil
+	}
+	if err != nil {
+		return domain.Conversation{}, false, fmt.Errorf("store: next waiting message: %w", err)
+	}
+	conv, err := toDomainConversation(row)
+	return conv, err == nil, err
+}
+
+// MarkMessageHandled takes an inbound message off the queue. Marking one twice
+// keeps the first time.
+func (s *Store) MarkMessageHandled(ctx context.Context, id string, now time.Time) error {
+	at := domain.FormatTime(now)
+	return s.tx(ctx, func(q *sqlc.Queries) error {
+		if err := q.MarkMessageHandled(ctx, sqlc.MarkMessageHandledParams{HandledAt: &at, ID: id}); err != nil {
+			return fmt.Errorf("store: mark message handled: %w", err)
+		}
+		return nil
+	})
+}
+
+func toDomainConversations(rows []sqlc.Conversation) ([]domain.Conversation, error) {
 	out := make([]domain.Conversation, 0, len(rows))
 	for _, row := range rows {
 		c, err := toDomainConversation(row)
@@ -179,4 +219,19 @@ func (s *Store) ListRecentConversations(ctx context.Context, limit int) ([]domai
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// PruneConversations deletes messages older than before, the 180-day policy in
+// 04-data-model.md, and reports how many.
+func (s *Store) PruneConversations(ctx context.Context, before time.Time) (int64, error) {
+	var n int64
+	err := s.tx(ctx, func(q *sqlc.Queries) error {
+		var err error
+		n, err = q.DeleteConversationsOlderThan(ctx, domain.FormatTime(before))
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("store: prune conversations: %w", err)
+	}
+	return n, nil
 }

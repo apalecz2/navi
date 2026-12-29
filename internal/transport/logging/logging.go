@@ -31,26 +31,17 @@ func New(log *slog.Logger) *Transport { return &Transport{log: log} }
 // the interface, the log line, and the startup warning.
 func (t *Transport) Name() string { return Name }
 
-// Capabilities answers honestly, which for this adapter means answering no five
-// times.
+// Capabilities answers honestly, which for this adapter means answering no.
 //
 // SupportsActions is false because nothing can tap a log line. The adapter still
 // prints the descriptors, as a numbered plain-text list — that is not a
 // consolation prize, it is precisely the rendering the capability model
 // prescribes for a transport without action support, so the false branch of
 // D-007 is exercised by the only notification adapter that exists.
-//
-// SupportsMessageEditing is false for the same reason and keeps N6's fallback
-// branch honest: a line already written to a log cannot be rewritten, so the
-// short confirmation is what a caller would have to fall back to. Telegram is
-// the adapter that answers true.
 func (t *Transport) Capabilities() transport.Capabilities {
 	return transport.Capabilities{
-		SupportsActions:                   false,
-		SupportsNativeNotificationActions: false,
-		SupportsRichText:                  false,
-		SupportsMessageEditing:            false,
-		MaxBodyLength:                     0, // unlimited; a log line has no limit worth enforcing
+		SupportsActions: false,
+		MaxBodyLength:   0, // unlimited; a log line has no limit worth enforcing
 	}
 }
 
@@ -73,18 +64,6 @@ func (t *Transport) Send(ctx context.Context, msg transport.Outbound) (string, e
 		"subject", subject(msg.SubjectID),
 	)
 	return "log", nil
-}
-
-// Receive returns a channel nothing is ever written to, closed when ctx is
-// cancelled. Messages do not arrive by log file, and pretending otherwise would
-// give P1 an inbound half that silently never fires.
-func (t *Transport) Receive(ctx context.Context) (<-chan transport.IncomingMessage, error) {
-	ch := make(chan transport.IncomingMessage)
-	go func() {
-		<-ctx.Done()
-		close(ch)
-	}()
-	return ch, nil
 }
 
 func recipient(r string) string {

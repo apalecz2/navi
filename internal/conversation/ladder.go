@@ -10,6 +10,7 @@ import (
 	"github.com/aidenpaleczny/navi/internal/agent"
 	"github.com/aidenpaleczny/navi/internal/domain"
 	"github.com/aidenpaleczny/navi/internal/model"
+	"github.com/aidenpaleczny/navi/internal/schedule"
 	"github.com/aidenpaleczny/navi/internal/store"
 	"github.com/aidenpaleczny/navi/internal/transport"
 )
@@ -37,10 +38,15 @@ const toolCallInstruction = "You must call exactly one of the available tools to
 // failure retries only when its ErrorKind reports Retryable(), and
 // terminates immediately when it reports !Escalatable() or no tier remains.
 func (l *Ladder) Handle(ctx context.Context, in transport.IncomingMessage) error {
-	history, err := l.seedHistory(ctx, in)
+	history, err := l.seedHistory(ctx)
 	if err != nil {
 		return err
 	}
+	zones, err := schedule.LoadZones(ctx, l.store, l.defaultTZ)
+	if err != nil {
+		return fmt.Errorf("conversation: resolve zones: %w", err)
+	}
+	loc := zones.Local()
 
 	// The proposals this turn will be shown, taken before the prompt is built so
 	// the ids passed at the end are a subset of what the model saw: a proposal the
@@ -54,7 +60,7 @@ func (l *Ladder) Handle(ctx context.Context, in transport.IncomingMessage) error
 	}
 
 	messages := make([]model.Message, 0, len(history)+2)
-	messages = append(messages, model.Message{Role: model.RoleSystem, Content: l.buildSystemPrompt(ctx)})
+	messages = append(messages, model.Message{Role: model.RoleSystem, Content: l.buildSystemPrompt(ctx, loc)})
 	messages = append(messages, history...)
 	messages = append(messages, model.Message{Role: model.RoleUser, Content: in.Text})
 
@@ -115,6 +121,11 @@ tierLoop:
 			}
 
 			tc := result.Message.ToolCalls[0]
+			// From here the turn may have changed something, so a restart must not
+			// run it again.
+			if err := l.store.MarkMessageHandled(ctx, in.ConversationID, time.Now()); err != nil {
+				return err
+			}
 			toolResult, callErr := l.tools.Call(ctx, tc.Name, tc.Arguments)
 
 			var escReq *agent.EscalationRequested
@@ -160,7 +171,7 @@ tierLoop:
 			if perr := l.store.PassProposals(ctx, shown, time.Now()); perr != nil {
 				return fmt.Errorf("conversation: pass proposals: %w", perr)
 			}
-			return l.finishRef(ctx, buildConfirmation(tc.Name, toolResult), proposalRef(toolResult))
+			return l.finishRef(ctx, buildConfirmation(tc.Name, toolResult, loc), proposalRef(toolResult))
 		}
 	}
 

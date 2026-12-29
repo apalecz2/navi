@@ -24,7 +24,7 @@ type bucket struct {
 	loc *time.Location
 
 	// full is the length of the whole period, usable the part of it that is both
-	// ahead of now and inside the horizon.
+	// after the item was created and inside the horizon.
 	full   time.Duration
 	usable time.Duration
 }
@@ -68,11 +68,13 @@ func (rq request) buckets(p schedule.Period) []bucket {
 		b.end = rq.midnight(next(p, d))
 		b.full = b.end.Sub(b.start)
 
-		// A period straddling either edge of the run's window contributes only
-		// the part inside it, which is what scaleCount reads.
+		// A period the item was created in, or one the horizon cuts off,
+		// contributes only the part inside, which is what scaleCount reads. Not
+		// measured from now: rows that already fired count towards the target, so
+		// a target that shrank as the week passed would count them twice.
 		start, end := b.start, b.end
-		if start.Before(rq.run.now) {
-			start = rq.run.now
+		if start.Before(rq.item.CreatedAt) {
+			start = rq.item.CreatedAt
 		}
 		if end.After(rq.run.to) {
 			end = rq.run.to

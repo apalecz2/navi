@@ -160,6 +160,11 @@ func (m *Materializer) Tick(ctx context.Context) error {
 
 	res, err := m.All(ctx)
 	if err != nil {
+		// Items that failed on their own fail the same way a minute later, so the
+		// night counts as run. Anything else is retried on the next tick.
+		if res.Failed > 0 {
+			m.lastNightly = today
+		}
 		return err
 	}
 
@@ -268,23 +273,11 @@ func (r run) WithFloor(at time.Time) run {
 // begin resolves everything a run holds fixed.
 func (m *Materializer) begin(ctx context.Context) (run, error) {
 	now := time.Now().Truncate(time.Second)
-	r := run{
-		now:   now,
-		to:    now.AddDate(0, 0, HorizonDays),
-		zones: schedule.Zones{Fallback: m.defaultTZ},
-	}
-
-	name, ok, err := m.store.CurrentTZ(ctx)
+	zones, err := schedule.LoadZones(ctx, m.store, m.defaultTZ)
 	if err != nil {
 		return run{}, err
 	}
-	if ok {
-		loc, err := schedule.LoadLocation(name)
-		if err != nil {
-			return run{}, err
-		}
-		r.zones.Device = loc
-	}
+	r := run{now: now, to: now.AddDate(0, 0, HorizonDays), zones: zones}
 
 	pause, ok, err := m.store.GlobalPauseUntil(ctx)
 	if err != nil {

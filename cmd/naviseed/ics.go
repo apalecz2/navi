@@ -620,3 +620,18 @@ func reportICS(ctx context.Context, st *store.Store, fallback *time.Location, lo
 	}
 	return nil
 }
+
+// seedByTitle creates an item on first run and reuses it after, the same way
+// seedFuzzyItem does.
+func seedByTitle(ctx context.Context, st *store.Store, title, sched, tz string) (domain.Item, error) {
+	existing, err := st.ListActiveItems(ctx)
+	if err != nil {
+		return domain.Item{}, err
+	}
+	for _, it := range existing {
+		if it.Title == title {
+			return it, nil
+		}
+	}
+	return st.CreateItem(ctx, domain.NewItem{Title: title, Schedule: json.RawMessage(sched), TZ: tz})
+}

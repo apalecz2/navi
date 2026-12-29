@@ -2,9 +2,7 @@
 // log retention, and re-running materialization when the horizon has thinned
 // because a nightly run was missed.
 //
-// The horizon backfill and llm_calls retention (L7, 90 days per
-// 04-data-model.md) exist so far. conversations' own retention (180 days)
-// is not built yet.
+// Retention is per 04-data-model.md: llm_calls 90 days (L7), conversations 180.
 //
 // Snooze-cap enforcement is listed against this loop in 03-architecture.md's
 // loop table and deliberately has no code here, because there is nothing for an
@@ -23,6 +21,7 @@ package sweeper
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -49,13 +48,17 @@ const MinHorizonDays = 25
 // within a month and nothing older is useful once the ladder is tuned.
 const LLMCallRetention = 90 * 24 * time.Hour
 
+// ConversationRetention is how long the transcript is kept, per 04-data-model.md.
+const ConversationRetention = 180 * 24 * time.Hour
+
 // Store is the narrow view this loop needs. Declared here rather than taken as
-// the concrete type because the horizon, llm_calls retention, and the goal
+// the concrete type because the horizon, retention, and the goal
 // period-end pass are all this backstop asks the database for, and saying so is
 // what keeps it from growing into a second scheduler.
 type Store interface {
 	Horizon(ctx context.Context) (int, bool, error)
 	PruneLLMCalls(ctx context.Context, before time.Time) (int64, error)
+	PruneConversations(ctx context.Context, before time.Time) (int64, error)
 
 	// The goal period-end pass (P3.5). CurrentTZ resolves the person's zone the
 	// same way the reconciler's grace pass does, so "the period ended" agrees
@@ -93,38 +96,57 @@ func (s *Sweeper) Loop() supervisor.Loop {
 	return supervisor.Loop{Name: Name, Interval: Interval, Tick: s.Tick}
 }
 
-// Tick re-runs materialization when the horizon has thinned, then prunes
-// llm_calls rows past their retention window.
+// Tick re-runs materialization when the horizon has thinned, prunes rows past
+// their retention, and evaluates goals whose period has ended.
 //
-// An absent horizon counts as thin. A database that has never materialized is
-// either brand new or has had every nightly run since it was created fail, and
-// both want the same thing done about them within the hour.
+// The jobs have nothing to do with each other, so one that fails does not stop
+// the next: an item with a schedule nothing can read would otherwise hold up
+// retention and every goal for as long as it exists.
 func (s *Sweeper) Tick(ctx context.Context) error {
+	return errors.Join(
+		s.backfill(ctx),
+		s.prune(ctx, "llm_calls", LLMCallRetention, s.store.PruneLLMCalls),
+		s.prune(ctx, "conversations", ConversationRetention, s.store.PruneConversations),
+		s.evaluateGoals(ctx),
+	)
+}
+
+// backfill counts an absent horizon as thin. A database that has never
+// materialized is either brand new or has had every nightly run since it was
+// created fail, and both are what this is for.
+func (s *Sweeper) backfill(ctx context.Context) error {
 	days, ok, err := s.store.Horizon(ctx)
 	if err != nil {
 		return err
 	}
-	if !ok || days < MinHorizonDays {
-		res, err := s.mat.All(ctx)
-		if err != nil {
-			return err
-		}
-		s.log.Info("horizon backfilled", "was_days", days, "had_horizon", ok, "result", res)
+	if ok && days >= MinHorizonDays {
+		return nil
 	}
-
-	pruned, err := s.store.PruneLLMCalls(ctx, time.Now().Add(-LLMCallRetention))
+	res, err := s.mat.All(ctx)
 	if err != nil {
 		return err
 	}
-	if pruned > 0 {
-		s.log.Info("llm_calls pruned", "rows", pruned)
-	}
+	s.log.Info("horizon backfilled", "was_days", days, "had_horizon", ok, "result", res)
+	return nil
+}
 
-	// Goal period-end evaluation (P3.5, docs/11-goals-spec.md#lifecycle). Runs
-	// every tick: the SELECT behind it filters status = 'active' and the write
-	// is one-way, so an hourly re-pass over a goal already concluded is a
-	// zero-row update, not a second verdict. The zone is the person's, resolved
-	// like the reconciler's grace pass resolves its own.
+func (s *Sweeper) prune(ctx context.Context, table string, keep time.Duration, del func(context.Context, time.Time) (int64, error)) error {
+	n, err := del(ctx, time.Now().Add(-keep))
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		s.log.Info("rows pruned", "table", table, "rows", n)
+	}
+	return nil
+}
+
+// evaluateGoals is the goal period-end pass (P3.5,
+// docs/11-goals-spec.md#lifecycle). It runs every tick: the SELECT behind it
+// filters status = 'active' and the write is one-way, so an hourly re-pass over
+// a goal already concluded is a zero-row update, not a second verdict. The zone
+// is the person's, resolved like the reconciler's grace pass resolves its own.
+func (s *Sweeper) evaluateGoals(ctx context.Context) error {
 	zones, err := schedule.LoadZones(ctx, s.store, s.defaultTZ)
 	if err != nil {
 		return err

@@ -1,0 +1,173 @@
+import { ArrowDownRight, CalendarDays, CircleDot, Flag, FileText, Folder, Hash, Layers, LayoutGrid, MoreHorizontal, Play, Repeat, Shapes, Square, SquareCheck, Target, Timer, Type } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { capture } from './capture'
+import { wall, clock, colorOf, containers, dur, entryMinutes, index, isContainer, pathOf, plural, relDay, relDayIn } from './lib'
+import { go, open, setQ } from './router'
+import { act, setDay, setTask, taskStatus, useRange, useS, useStore } from './store'
+import type { Habit, HabitDay, Obj, ObjType, State, Step, StepLog, Task } from './types'
+import { Icon, Menu, Tick, useNow } from './ui'
+
+export const typeName: Record<ObjType, string> = { area: 'Area', project: 'Project', habit: 'Habit', task: 'Task', goal: 'Goal', note: 'Note', tracker: 'Tracker', text: 'Text', shape: 'Shape', view: 'View', shortcut: 'Shortcut' }
+const icons: Record<ObjType, any> = { area: Layers, project: Folder, habit: Repeat, task: SquareCheck, goal: Target, note: FileText, tracker: Hash, text: Type, shape: Shapes, view: LayoutGrid, shortcut: ArrowDownRight }
+export const TypeIcon = ({ type, size = 15 }: { type: ObjType; size?: number }) => { const I = icons[type] ?? CircleDot; return <I size={size} aria-hidden /> }
+
+export const isOpen = (t: Task) => t.status !== 'done' && t.status !== 'dropped'
+/** Is this habit paused on a day? */
+export const paused = (h: Habit, s: State) => [h.paused_until, s.paused_until].some((u) => u && Date.parse(u) > Date.now())
+export const isFlexible = (h: Habit) => h.schedule.kind === 'fuzzy'
+
+/** Rows for one habit on one day, folded to a single status. */
+export function dayOf(days: HabitDay[], id: string, date: string) {
+  const rows = days.filter((d) => d.item_id === id && d.date === date)
+  const done = rows.filter((d) => d.status === 'completed').length
+  const status = !rows.length ? null : done === rows.length || (done && !rows.some((d) => d.status === 'open')) ? 'completed' : rows.find((d) => d.status === 'open') ? 'open' : rows.some((d) => d.status === 'missed') ? 'missed' : 'skipped'
+  return { rows, done, status } as const
+}
+
+export function openObject(o: Obj) {
+  if (isContainer(o.type)) go('/map/' + o.id)
+  else open(o.id)
+}
+
+// --- habits ------------------------------------------------------------------
+
+export function habitNote(h: Habit): string {
+  const st = h.stats
+  if (isFlexible(h) && st.week_target) return `${st.week_done} of ${st.week_target} this week`
+  if (st.streak > 1) return `${plural(st.streak, st.streak_unit || 'day')} in a row`
+  if (st.miss_run >= 2 && h.attrs.tiny) return `Small version counts: ${h.attrs.tiny}`
+  return ''
+}
+
+export function HabitRow({ h, date, days, logs, compact, dense }: { h: Habit; date: string; days: HabitDay[]; logs?: StepLog[]; compact?: boolean; dense?: boolean }) {
+  const s = useS()
+  const ix = index(s.objects)
+  const [show, setShow] = useState(false)
+  const d = dayOf(days, h.id, date)
+  const status = d.status ?? 'open'
+  const at = d.rows[0] && !isFlexible(h) && !dense ? clock(wallOf(d.rows[0].starts_at, s)) : ''
+  const strength = h.steps.some((x) => x.kind !== 'check')
+  const doneSteps = h.steps.filter((x) => stepDone(x, d.rows, logs)).length
+  const note = habitNote(h)
+  const mark = (st: 'completed' | 'skipped' | 'missed' | 'open') => setDay(h.id, date, st)
+  return (
+    <div className={`row habit ${status}`} data-habit={h.title}>
+      <Tick status={status} color={colorOf(ix, h.id)} label={h.title} partial={d.rows.length > 1 ? `${d.done}/${d.rows.length}` : undefined}
+        onClick={() => { mark(status === 'open' ? 'completed' : 'open') }} />
+      <button type="button" className="grow plain" onClick={() => open(h.id)}>
+        <b>{h.title}</b>
+        {!compact && (at || note) && <small>{[at, note].filter(Boolean).join(' · ')}</small>}
+      </button>
+      {h.steps.length > 0 && !compact && (strength
+        ? <button type="button" className="chip" onClick={() => go(`/workout/${h.id}?date=${date}`)}><Play size={12} />{doneSteps ? `${doneSteps}/${h.steps.length}` : 'Start'}</button>
+        : <button type="button" className="chip" aria-expanded={show} onClick={() => setShow(!show)}>{doneSteps}/{h.steps.length} steps</button>)}
+      {!compact && <Menu label={`${h.title} options`} items={[
+        { text: 'Skip, that was the plan', run: () => mark('skipped'), on: status === 'skipped' },
+        { text: 'Did not do it', run: () => mark('missed'), on: status === 'missed' },
+        status !== 'open' && { text: 'Clear', run: () => mark('open') },
+        { text: 'Start a timer on it', run: () => startTimer({ object_id: h.id }), icon: <Timer size={15} /> },
+      ]}><MoreHorizontal size={16} /></Menu>}
+      {show && !strength && (
+        <div className="steps">
+          {h.steps.map((x) => {
+            const on = stepDone(x, d.rows, logs)
+            return <label key={x.id}><input type="checkbox" checked={on} onChange={() => act('POST', `/habits/${h.id}/step`, { date, step_id: x.id, set_no: 1, done: !on })} /> <span>{x.title}</span>{x.seconds ? <small>{x.seconds}s</small> : null}</label>
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+const wallOf = (utc: string, s: State) => wall(utc, s.tz)
+export function stepDone(x: Step, rows: HabitDay[], logs?: StepLog[]) {
+  const n = logs?.filter((l) => l.step_id === x.id && rows.some((r) => r.occurrence_id === l.occurrence_id)).length ?? 0
+  return n >= Math.max(1, x.kind === 'check' ? 1 : x.sets)
+}
+
+// --- tasks -------------------------------------------------------------------
+
+export function TaskRow({ t, where, extra }: { t: Task; where?: boolean; extra?: ReactNode }) {
+  const s = useS()
+  const { queue } = useStore()
+  const ix = index(s.objects)
+  const status = (taskStatus(queue, t.id) ?? t.status) as Task['status']
+  const done = status === 'done'
+  const late = !done && t.due_on && t.due_on < s.today
+  const parent = where && t.parent_id ? ix.by.get(t.parent_id) : null
+  const bits = [parent?.title, t.due_on && `${late ? 'Was due' : 'Due'} ${relDayIn(t.due_on, s.today)}${t.due_time ? ' ' + clock(t.due_time) : ''}`, t.estimate_minutes && dur(t.estimate_minutes), status === 'waiting' && 'Waiting'].filter(Boolean)
+  return (
+    <div className={`row task ${status}`} data-task={t.title}>
+      <Tick status={done ? 'completed' : 'open'} size={22} color={colorOf(ix, t.id)} label={t.title} onClick={() => setTask(t.id, done ? 'todo' : 'done')} />
+      <button type="button" className="grow plain" onClick={() => open(t.id)}>
+        <b>{t.priority > 0 && <Flag size={13} className={'p' + t.priority} aria-label={`Priority ${t.priority}`} />}{t.title}</b>
+        {bits.length > 0 && <small className={late ? 'late' : ''}>{bits.join(' · ')}</small>}
+      </button>
+      {extra}
+      <Menu label={`${t.title} options`} items={[
+        t.focus_on === s.today ? { text: 'Not today', run: () => act('PATCH', `/tasks/${t.id}`, { focus_on: '' }) } : { text: 'Do today', run: () => act('PATCH', `/tasks/${t.id}`, { focus_on: s.today }) },
+        { text: 'Start a timer on it', run: () => startTimer({ object_id: t.id }), icon: <Timer size={15} /> },
+        { text: 'Put it in the calendar', run: () => setQ({ ev: 'new', task: t.id }), icon: <CalendarDays size={15} /> },
+        status !== 'waiting' && { text: 'Waiting on someone', run: () => act('PATCH', `/tasks/${t.id}`, { status: 'waiting' }) },
+        { text: 'Drop it', run: () => act('PATCH', `/tasks/${t.id}`, { status: 'dropped' }, { done: 'Dropped', undo: true }) },
+      ]}><MoreHorizontal size={16} /></Menu>
+    </div>
+  )
+}
+
+export function TaskAdd({ parent, status, today, autoFocus, placeholder = 'Add a task' }: { parent?: string | null; status?: string; today?: boolean; autoFocus?: boolean; placeholder?: string }) {
+  const s = useS()
+  const [v, setV] = useState('')
+  const c = capture(v, s.today)
+  const spot = c.within ? containers(index(s.objects)).find(({ o }) => o.title.toLowerCase().startsWith(c.within!)) : undefined
+  const hints = [c.due_on && relDay(c.due_on, s.today) + (c.due_time ? ' ' + clock(c.due_time) : ''), c.priority && `priority ${c.priority}`, c.estimate_minutes && dur(c.estimate_minutes), c.within && (spot ? `in ${spot.o.title}` : `nothing called ${c.within}`)].filter(Boolean)
+  const add = async () => {
+    const { title, within: _w, ...task } = c
+    if (!title) return
+    const keep = v
+    setV('')
+    const ok = await act('POST', '/objects', { type: 'task', title, task: { ...task, ...(status ? { status } : {}), ...(today && !task.due_on ? { focus_on: s.today } : {}) }, place: { parent_id: spot?.o.id ?? parent ?? null } })
+    if (!ok) setV(keep)
+  }
+  return (
+    <form className="add nodrag" onSubmit={(e) => { e.preventDefault(); void add() }}>
+      <input value={v} autoFocus={autoFocus} onChange={(e) => setV(e.target.value)} placeholder={placeholder} aria-label={placeholder} enterKeyHint="done" />
+      {hints.length > 0 && <small>{hints.join(', ')}</small>}
+    </form>
+  )
+}
+
+// --- time --------------------------------------------------------------------
+
+export const startTimer = (b: { object_id?: string; category_id?: string; note?: string }) => act('POST', '/timer', b, { done: 'Timer started' })
+export const stopTimer = () => act('POST', '/timer/stop', {}, { done: 'Time logged' })
+
+export function entryName(s: State, e: { object_id: string | null; category_id: string | null; note: string; title?: string | null }) {
+  return e.note || e.title || (e.object_id && index(s.objects).by.get(e.object_id)?.title) || s.categories.find((c) => c.id === e.category_id)?.name || 'Untitled'
+}
+
+export function TimerPill() {
+  const s = useS()
+  const now = useNow(1000)
+  if (!s.timer) return <button type="button" className="timer idle" onClick={() => setQ({ timer: '1' })}><Timer size={15} /><span>Start timer</span></button>
+  const sec = Math.floor(entryMinutes(s.timer, now) * 60)
+  const t = `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`
+  return (
+    <span className="timer on">
+      <button type="button" className="plain" onClick={() => setQ({ timer: '1' })} title={entryName(s, s.timer)}><i />{entryName(s, s.timer)} <b>{t}</b></button>
+      <Icon label="Stop timer" onClick={stopTimer}><Square size={13} fill="currentColor" /></Icon>
+    </span>
+  )
+}
+
+export const Crumbs = ({ id, last }: { id: string | null; last?: ReactNode }) => {
+  const s = useS()
+  const path = pathOf(index(s.objects), id)
+  return (
+    <nav className="crumbs" aria-label="Where you are">
+      <button type="button" onClick={() => go('/map')} aria-current={!id && !last ? 'page' : undefined}>Map</button>
+      {path.map((o) => <span key={o.id}><i>/</i><button type="button" onClick={() => go('/map/' + o.id)} aria-current={o.id === id && !last ? 'page' : undefined}>{o.title}</button></span>)}
+      {last && <span><i>/</i><b>{last}</b></span>}
+    </nav>
+  )
+}
+export { useRange }

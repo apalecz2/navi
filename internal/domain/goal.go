@@ -111,6 +111,13 @@ type Goal struct {
 
 	Status GoalStatus
 
+	// Metric is what a counted goal counts: completions, minutes or tasks, over
+	// ScopeID (a habit, a time category, or a container on the map; nil is
+	// everything). SeriesID is set on one period of a repeating goal.
+	Metric   string
+	ScopeID  *string
+	SeriesID *string
+
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -118,6 +125,10 @@ type Goal struct {
 // IsItemLinked reports whether progress is a query over the linked item's
 // chains rather than a read of the newest goal_updates row.
 func (g Goal) IsItemLinked() bool { return g.ItemID != nil }
+
+// IsCounted reports whether progress is computed rather than reported: every
+// item-linked goal, and any other goal with a target.
+func (g Goal) IsCounted() bool { return g.ItemID != nil || g.TargetCount != nil }
 
 // GoalUpdate is one append-only progress note on a freestanding goal. The trail
 // is the data: current progress is the newest row, never a column that gets

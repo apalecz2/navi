@@ -15,15 +15,17 @@ constraints hit this service.
 
 | Surface | Paths | Mechanism | Why |
 |---|---|---|---|
-| Web app and dashboards | `/app/*`, `/api/*` | Cloudflare Access, one-time PIN | Browser sessions, so a real identity layer is free |
+| Web app | `/`, `/api/*` | Cloudflare Access, one-time PIN | Browser sessions, so a real identity layer is free |
 | Calendar subscription | `/calendar/{token}.ics` | Long random path token | Google and Apple calendar clients cannot authenticate interactively |
-| Transport webhooks | `/webhook/{transport}` | Per-transport shared secret, plus the sender allowlist | Provider-defined |
+| Claude | `/mcp` | The access key as a bearer token, or an OAuth token obtained with it | Cannot pass an emailed PIN |
+| Transport webhooks | `/webhook/telegram`, on telegram-service | Telegram's shared secret, plus the sender allowlist | Provider-defined |
+| Forwarded messages and taps | `/internal/messages`, `/internal/buttons` | Bearer token shared with telegram-service; not exposed through the tunnel | One caller, on the container network |
 | Health | `/healthz` | Open | Needs to work when everything else does not |
 | Metrics | `/metrics` | Not exposed through the tunnel | Scraped by Prometheus on the container network only |
 
 Notification action buttons do not get their own row. A tap on an inline keyboard
-button arrives as a callback query on `/webhook/telegram`, so it is authenticated
-by the webhook secret and filtered by the allowlist before anything else looks at
+button arrives as a callback query on telegram-service's `/webhook/telegram`
+(D-031), so it is authenticated by the webhook secret and filtered by the allowlist before anything else looks at
 it. There is no session-less public action path in this service.
 
 The calendar path token is generated into the data directory on first run when
@@ -50,6 +52,30 @@ occurrence id and action over a channel this service already authenticates, and 
 the token scheme anyway would mean maintaining a signing key, a fourth
 authentication mechanism, and a public unauthenticated route in order to serve no
 caller.
+
+
+## The workspace API
+
+Everything the app does goes through `/api/ws`, defined in
+`internal/wsapi/wsapi.go`. Bodies are JSON, an unknown field is an error, and a
+failure is `{"error", "message"}` with a sentence fit to show. Every write is
+recorded with who made it.
+
+| Read | |
+|---|---|
+| `GET state`, `rev` | The whole map and its lists; a number that changes when anything does |
+| `GET range?from&to` | Habit days, step logs, events, time and tracked values between two dates |
+| `GET search?q`, `review?from&to`, `burndown?scope&from&to&unit`, `exercise?title` | |
+| `GET notes/{id}`, `journal/{date}`, `events/{id}`, `history/{id}`, `goals/{id}/history`, `nudges`, `sync`, `connect`, `export` | |
+
+| Write | |
+|---|---|
+| `POST objects`, `PATCH objects`, `DELETE objects/{id}` | Make anything; move, colour or rename many at once; archive |
+| `PATCH tasks/{id}`, `habits/{id}`, `goals/{id}`, `PUT trackers/{id}`, `notes/{id}` | A note save names the text it started from and gets 409 if that changed |
+| `POST habits/{id}/day`, `step`, `pause`, `POST pause` | Any past day, any status |
+| `POST timer`, `timer/stop`, `time`, `PATCH`/`DELETE time/{id}` | |
+| `POST events`, `PATCH`/`DELETE events/{id}?original=` | With `original`, one repeat; without, all of them |
+| `POST links`, `DELETE links/{id}`, `POST undo`, `redo`, `import`, `starter`, `sync`, `revoke`, `PATCH settings`, `PUT categories` | |
 
 ## Idempotency
 
@@ -127,8 +153,8 @@ calendar *view* draws a chain once; this endpoint does not.
 
 ### `POST /api/occurrences/{id}/resolve`
 
-The single resolution endpoint. Used by the web app and, internally, by the
-agent's `bulk_resolve`.
+The single resolution endpoint. Used by the web app, by telegram-service for a
+button tap, and, internally, by the agent's `bulk_resolve`.
 
 ```json
 { "status": "completed", "note": null, "source": "web" }
@@ -141,6 +167,9 @@ Side effects on success:
 - Writes `status`, `resolved_at`, `resolution_note`, `resolution_source`
 - Cancels a pending notification if the occurrence had not yet fired
 - Rolls the snooze chain up if the occurrence has a parent
+
+`applied` on the response is `false` when the occurrence was already in the
+requested state and nothing was written.
 
 The roll-up is a **read** over the `chains` view, taken inside the same
 transaction as the write and returned as a `chain` object on the response. It
@@ -231,9 +260,9 @@ invalid, nothing is written and the response identifies which one.
 ### Notification button taps
 
 Not an HTTP route on this service. A tap on Done, Snooze, or Skip arrives as a
-Telegram callback query on `/webhook/telegram`, and the adapter turns it into the
-same internal resolve call the web app reaches through
-`POST /api/occurrences/{id}/resolve`. Same endpoint, same state machine, same
+Telegram callback query on telegram-service (D-031), which calls
+`POST /api/occurrences/{id}/resolve` or `/snooze` with `source: "notification"`.
+The rest of this section describes what that service does. Same endpoint, same state machine, same
 transition rules — D-014 is satisfied by one surface fewer, not by a special case.
 
 The adapter's obligations on a tap, in order:
@@ -596,23 +625,35 @@ service's control.
 
 ## Webhooks and health
 
-### `POST /webhook/telegram`
+### `POST /internal/messages`
 
-Verified against a per-transport secret. Drops anything whose sender is not the
-allowlisted id, silently and without a reply.
+A chat message forwarded by telegram-service, registered when `NOTIFY_TRANSPORT`
+or `CHAT_TRANSPORT` is `telegram`. Requires `Authorization: Bearer
+$TELEGRAM_SERVICE_TOKEN`. The service has already verified Telegram's webhook
+secret and dropped anything not from the allowlisted sender.
 
-Two kinds of update arrive here and they diverge immediately after that check. A
-message normalizes into `IncomingMessage` and is enqueued for the agent. A
-callback query is a button tap and never reaches the agent at all — it decodes to
-an occurrence and an action and goes straight to the resolve path, because a tap
-is an instruction that has already been unambiguously expressed and running a
-model over it would add latency, cost, and a failure mode to a decision with
-nothing left to interpret.
+```json
+{ "sender_id": "111", "text": "remind me to stretch", "transport": "telegram",
+  "external_id": "<telegram update id>", "received_at": "2026-12-21T15:04:05Z" }
+```
 
-The adapter may instead run in `getUpdates` long-polling mode, which needs no
-inbound route and no tunnel ingress. `Receive` looks identical to the rest of the
-system either way; T4 is the requirement that makes this a configuration detail
-rather than a design one.
+Recorded to `conversations`, deduplicated on `external_id`, where it waits for the
+conversation loop: commands go to the coach, and other text to the chat model when
+there is one. `200` once it is stored, including for a duplicate. `400` without an
+`external_id`, `401` for a wrong token, `500` when the write failed; any non-2xx
+makes Telegram redeliver the update.
+
+### `POST /internal/buttons`
+
+A tap on a button that only navi understands (`data` starting `w1:`), with the same
+bearer token: `{ "data": "w1:t:..." }`. The answer says what to show:
+
+```json
+{ "toast": "Done", "body": "Tap what you did.", "buttons": [[{ "label": "✅ Read", "data": "w1:t:..." }]] }
+```
+
+An empty `body` leaves the message as it is. Failures the owner can act on are a
+`200` with a toast. Taps on Done, Snooze and Skip use the routes above instead.
 
 ### `GET /healthz`
 

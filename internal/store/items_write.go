@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -59,12 +60,15 @@ func (s *Store) CreateItemAndMaterialize(
 
 	var item domain.Item
 	var applied Applied
-	err := s.tx(ctx, func(q *sqlc.Queries) error {
+	err := s.txConn(ctx, func(q *sqlc.Queries, tx *sql.Tx) error {
 		row, err := q.CreateItem(ctx, params)
 		if err != nil {
 			return err
 		}
 		if item, err = toDomainItem(row); err != nil {
+			return err
+		}
+		if err := syncItemObjectTx(ctx, tx, row.ID, row.Title, row.ArchivedAt); err != nil {
 			return err
 		}
 		applied, err = s.materializeTx(ctx, q, item, now, func(existing []domain.Occurrence) (Plan, error) {
@@ -153,7 +157,7 @@ func (s *Store) UpdateItemAndMaterialize(
 ) (domain.Item, Applied, error) {
 	var item domain.Item
 	var applied Applied
-	err := s.tx(ctx, func(q *sqlc.Queries) error {
+	err := s.txConn(ctx, func(q *sqlc.Queries, tx *sql.Tx) error {
 		current, err := q.GetItem(ctx, id)
 		if err != nil {
 			return notFound("store: update item", err)
@@ -185,6 +189,9 @@ func (s *Store) UpdateItemAndMaterialize(
 		if item, err = toDomainItem(row); err != nil {
 			return err
 		}
+		if err := syncItemObjectTx(ctx, tx, row.ID, row.Title, row.ArchivedAt); err != nil {
+			return err
+		}
 		if rematerialize == nil {
 			return nil
 		}
@@ -214,7 +221,7 @@ func (s *Store) ArchiveItem(
 ) (domain.Item, Applied, error) {
 	var item domain.Item
 	var applied Applied
-	err := s.tx(ctx, func(q *sqlc.Queries) error {
+	err := s.txConn(ctx, func(q *sqlc.Queries, tx *sql.Tx) error {
 		archivedAt := domain.FormatTime(now)
 		row, err := q.ArchiveItem(ctx, sqlc.ArchiveItemParams{
 			ArchivedAt: &archivedAt,
@@ -225,6 +232,9 @@ func (s *Store) ArchiveItem(
 			return notFound("store: archive item", err)
 		}
 		if item, err = toDomainItem(row); err != nil {
+			return err
+		}
+		if err := syncItemObjectTx(ctx, tx, row.ID, row.Title, row.ArchivedAt); err != nil {
 			return err
 		}
 		applied, err = s.materializeTx(ctx, q, item, now, func(existing []domain.Occurrence) (Plan, error) {

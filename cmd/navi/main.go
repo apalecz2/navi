@@ -28,19 +28,22 @@ import (
 
 	"github.com/aidenpaleczny/navi/internal/agent"
 	"github.com/aidenpaleczny/navi/internal/briefing"
-	"github.com/aidenpaleczny/navi/internal/digest"
-	"github.com/aidenpaleczny/navi/internal/proactive"
+	"github.com/aidenpaleczny/navi/internal/calsync"
+	"github.com/aidenpaleczny/navi/internal/coach"
 	"github.com/aidenpaleczny/navi/internal/config"
 	"github.com/aidenpaleczny/navi/internal/conversation"
 	"github.com/aidenpaleczny/navi/internal/copywriter"
 	"github.com/aidenpaleczny/navi/internal/defaults"
+	"github.com/aidenpaleczny/navi/internal/digest"
 	"github.com/aidenpaleczny/navi/internal/domain"
 	"github.com/aidenpaleczny/navi/internal/feed"
 	"github.com/aidenpaleczny/navi/internal/health"
 	"github.com/aidenpaleczny/navi/internal/httpapi"
 	"github.com/aidenpaleczny/navi/internal/materializer"
+	"github.com/aidenpaleczny/navi/internal/mcpserver"
 	"github.com/aidenpaleczny/navi/internal/metrics"
 	"github.com/aidenpaleczny/navi/internal/model"
+	"github.com/aidenpaleczny/navi/internal/proactive"
 	"github.com/aidenpaleczny/navi/internal/reconciler"
 	"github.com/aidenpaleczny/navi/internal/schedule"
 	"github.com/aidenpaleczny/navi/internal/scheduler"
@@ -49,9 +52,11 @@ import (
 	"github.com/aidenpaleczny/navi/internal/store"
 	"github.com/aidenpaleczny/navi/internal/supervisor"
 	"github.com/aidenpaleczny/navi/internal/sweeper"
-	"github.com/aidenpaleczny/navi/internal/web"
 	"github.com/aidenpaleczny/navi/internal/transport/logging"
 	"github.com/aidenpaleczny/navi/internal/transport/telegram"
+	"github.com/aidenpaleczny/navi/internal/workspace"
+	"github.com/aidenpaleczny/navi/internal/wsapi"
+	"github.com/aidenpaleczny/navi/web"
 )
 
 // shutdownTimeout bounds each phase of shutdown: draining HTTP, then joining
@@ -128,11 +133,11 @@ func run() error {
 
 	// The sweeper backfills the horizon by calling the materializer, so it holds
 	// the same instance the supervisor drives rather than one of its own.
-	// Built before chatTransport, which needs it too (the conversation
+	// Built before inboundTransport, which needs it too (the conversation
 	// loop's agent.Tools re-materializes on every write).
 	mat := materializer.New(log.With("loop", materializer.Name), st, cfg.Schedule.DefaultTZ)
 
-	// The model stack, built here rather than inside chatTransport because two
+	// The model stack, built here rather than inside inboundTransport because two
 	// components need it now: the conversation ladder and the reconciler's
 	// check-in composer.
 	//
@@ -150,13 +155,20 @@ func run() error {
 		return err
 	}
 
-	chatWebhook, chatIntake, err := chatTransport(cfg.Transport.Chat, cfg.Telegram,
+	ws := workspace.New(st, mat, table, cfg.Schedule.DefaultTZ, log.With("component", "workspace"))
+	if err := ws.EnsureHome(context.Background()); err != nil {
+		return err
+	}
+	coachLoop := coach.New(ws, notifier, log.With("loop", coach.Name), coach.Options{
+		PublicURL: cfg.PublicURL, Companion: cfg.Companion, Chat: cfg.Transport.Chat != "",
+	})
+
+	inbound, chatIntake, err := inboundTransport(cfg.Transport.Chat, cfg.Telegram,
 		modelClient, routing, cfg.Files.PersonaPath(),
-		st, mat, table, cfg.Schedule.DefaultTZ, m, log)
+		ws, coachLoop, mat, table, cfg.Schedule.DefaultTZ, m, log, cfg.Transport.Notify)
 	if err != nil {
 		return err
 	}
-
 	// Nil composer when there is no model client, which composeCheckIn treats
 	// as an ordinary template pass rather than as a failure.
 	var composer reconciler.Composer
@@ -196,14 +208,11 @@ func run() error {
 	// copywriter's context blob, so a streak in a reminder and a streak on the
 	// page are one computation (V6).
 	statsSvc := stats.New(st, cfg.Schedule.DefaultTZ)
-	if chatWebhook != nil {
-		// Zero-value on start (RegisterLoop's argument): a webhook that has
+	if inbound != nil {
+		// Zero-value on start (RegisterLoop's argument): an inbound route that has
 		// never seen a message should read as "no data yet" and not be
 		// missing from the series entirely.
 		m.RegisterInboundAccepted(telegram.Name)
-		m.RegisterInboundDropped("allowlist")
-		m.RegisterInboundDropped("queue_full")
-		m.RegisterInboundDropped("callback_decode")
 	}
 
 	// Loops run under their own context so shutdown can drain HTTP first and
@@ -228,13 +237,12 @@ func run() error {
 	// shape.
 	//
 	// The sources are the ones that have a caller. notification joins the set in
-	// the session that gave it one — the Telegram callback handler — and only
-	// when a chat webhook actually exists to receive a tap, on the same rule that
-	// gates the inbound counters above. sweeper still has none until
+	// the session that gave it one, and only when Telegram is wired in: a tap
+	// arrives through the resolve endpoint, sent by telegram-service (D-031). sweeper still has none until
 	// reconciliation, and registering it now would export a zero for something
 	// nothing can send.
 	resolutionSources := []domain.ResolutionSource{domain.ResolvedByWeb, domain.ResolvedByAgent}
-	if chatWebhook != nil {
+	if inbound != nil {
 		resolutionSources = append(resolutionSources, domain.ResolvedByNotification)
 	}
 
@@ -277,52 +285,47 @@ func run() error {
 	loops := []supervisor.Loop{
 		mat.Loop(),
 		sched.Loop(),
-		copywriter.New(log.With("loop", copywriter.Name), st, statsSvc, copyGenerator, m,
-			cfg.Schedule.DefaultTZ).Loop(),
-
-		// The reconciler sends through the same notifier the scheduler does. A
-		// check-in and a reminder go to the same person by the same route, and
-		// there is no second adapter to choose from — which is also why a
-		// Telegram outage takes out delivery and its own backstop together
-		// (03-architecture's one correlated failure, accepted in D-006).
-		reconciler.New(log.With("loop", reconciler.Name), st, notifier, m, composer,
-			cfg.Schedule.ReconcileAt, cfg.Schedule.DefaultTZ).Loop(),
-
-		// The briefing sends through the same notifier the scheduler and
-		// reconciler use — one chat adapter, and replies come back through the
-		// chat webhook that already exists. This inherits D-006's one correlated
-		// failure: a Telegram outage takes delivery, the check-in, and the
-		// morning briefing together.
-		briefing.New(log.With("loop", briefing.Name), st, notifier, m, briefingComposer,
-			cfg.Schedule.BriefingAt, cfg.Schedule.DefaultTZ).Loop(),
-
-		// The proactive loop is the seventh. It sends through the same notifier and
-		// reads the same statistics service as the page and the copywriter, so a
-		// "five misses" in a proposal is the number the stats view shows. It is the
-		// only loop whose messages are capped (A13) and the only one with a
-		// quiet-hours window (proactive.WindowStart..WindowEnd).
-		proactive.New(log.With("loop", proactive.Name), st, statsSvc, notifier, m, proposalComposer,
-			cfg.Schedule.DefaultTZ).Loop(),
-
 		sweeper.New(log.With("loop", sweeper.Name), st, mat, cfg.Schedule.DefaultTZ).Loop(),
+		// Sends through the same notifier as reminders do. Its mornings, evenings
+		// and follow-ups are built from what is in the database, so nothing it
+		// says waits on a model.
+		coachLoop.Loop(),
 	}
 	if chatIntake != nil {
 		loops = append(loops, chatIntake.Loop())
 	}
 
-	// The weekly digest exists only when DIGEST_AT is set. Unset, nothing below
-	// runs: no loop in /healthz, no series on /metrics, no model call (Q-9 - it
-	// is the easiest piece of P5 to remove, so removing it is one line of .env).
-	// Its composer is the same nil-able shape on the same shared model stack, and
-	// it reads the same statsSvc the page and get_stats hold.
-	if cfg.Schedule.DigestAt != "" {
-		var digestComposer digest.Composer
-		if modelClient != nil {
-			digestComposer = digest.NewModelComposer(modelClient, routing, cfg.Files.PersonaPath())
+	// The AI loops, all or none. Each has a template it falls back to, so a nil
+	// composer is a supported state. The coach leaves closing the day, mornings
+	// and evenings to them when they run, or everything would be asked twice.
+	if cfg.Companion {
+		loops = append(loops,
+			copywriter.New(log.With("loop", copywriter.Name), st, statsSvc, copyGenerator, m, cfg.Schedule.DefaultTZ).Loop(),
+			reconciler.New(log.With("loop", reconciler.Name), st, notifier, m, composer, cfg.Schedule.ReconcileAt, cfg.Schedule.DefaultTZ).Loop(),
+			briefing.New(log.With("loop", briefing.Name), st, notifier, m, briefingComposer, cfg.Schedule.BriefingAt, cfg.Schedule.DefaultTZ).Loop(),
+			proactive.New(log.With("loop", proactive.Name), st, statsSvc, notifier, m, proposalComposer, cfg.Schedule.DefaultTZ).Loop(),
+		)
+		// The weekly digest exists only when DIGEST_AT is set as well.
+		if cfg.Schedule.DigestAt != "" {
+			var digestComposer digest.Composer
+			if modelClient != nil {
+				digestComposer = digest.NewModelComposer(modelClient, routing, cfg.Files.PersonaPath())
+			}
+			m.RegisterDigest()
+			loops = append(loops, digest.New(log.With("loop", digest.Name), st, statsSvc, notifier, m,
+				digestComposer, cfg.Schedule.DigestAt, cfg.Schedule.DefaultTZ).Loop())
 		}
-		m.RegisterDigest()
-		loops = append(loops, digest.New(log.With("loop", digest.Name), st, statsSvc, notifier, m,
-			digestComposer, cfg.Schedule.DigestAt, cfg.Schedule.DefaultTZ).Loop())
+	}
+
+	var syncer wsapi.Syncer
+	if cfg.CalDAV.Username != "" {
+		cal, err := calsync.New(ws, log.With("loop", calsync.Name), calsync.Config(cfg.CalDAV))
+		if err != nil {
+			return err
+		}
+		ws.OnEventChange = cal.Changed
+		syncer = cal
+		loops = append(loops, cal.Loop())
 	}
 	sup.Register(loops...)
 	sup.Start(loopCtx)
@@ -340,12 +343,28 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// The key Claude connects with, made the same way. It opens the whole
+	// workspace, so it is shown only on the settings page, behind Access.
+	accessKey, err := secrets.Ensure(cfg.Data.Dir, secrets.AccessKeyFile)
+	if err != nil {
+		return err
+	}
+	connect := map[string]string{"url": cfg.PublicURL, "key": accessKey, "calendar_feed": "/calendar/" + calendarToken + ".ics"}
 	calFeed := feed.New(log.With("component", "feed"), st, calendarToken, cfg.Schedule.DefaultTZ)
 
-	srv := httpapi.New(cfg.HTTP, log, h, m, st, mat, claimFloor, cfg.Schedule.DefaultTZ, chatWebhook,
+	// Left nil, not a nil *Inbound, when nothing listens.
+	var forwarded httpapi.Mounter
+	if inbound != nil {
+		forwarded = inbound
+	}
+	// Taps on a reminder come in through the resolve route, so the store it uses
+	// is the one that still accepts them after the day has closed.
+	srv := httpapi.New(cfg.HTTP, log, h, m, workspace.Resolver{Store: st, WS: ws}, mat, claimFloor, cfg.Schedule.DefaultTZ, forwarded,
 		statsSvc,
-		web.New(log.With("component", "web"), st, statsSvc, cfg.Schedule.DefaultTZ),
-		calFeed)
+		web.New(),
+		calFeed,
+		wsapi.New(ws, log.With("component", "api"), syncer, connect),
+		mcpserver.New(ws, log.With("component", "mcp"), accessKey, cfg.PublicURL))
 	serveErr := make(chan error, 1)
 	go func() {
 		log.Info("http listening", "addr", srv.Addr)
@@ -406,7 +425,7 @@ func notifyTransport(name string, tg config.Telegram, log *slog.Logger) (schedul
 	case config.LoggingTransport:
 		return logging.New(log.With("transport", logging.Name)), nil
 	case config.TelegramTransport:
-		return telegram.New(tg.BotToken, tg.AllowedSenderID), nil
+		return telegram.New(tg.ServiceURL, tg.ServiceToken), nil
 	default:
 		return nil, fmt.Errorf("config: NOTIFY_TRANSPORT %q is not a known adapter", name)
 	}
@@ -417,13 +436,13 @@ func notifyTransport(name string, tg config.Telegram, log *slog.Logger) (schedul
 //
 // Two components read it — the conversation ladder and the reconciler's
 // check-in composer — which is why it is built here instead of inside
-// chatTransport. Both must get the same client: llm_calls, the tier metrics,
+// inboundTransport. Both must get the same client: llm_calls, the tier metrics,
 // and the provider validation are per-client, and a second one would report a
 // second system.
 //
 // A nil client is a supported configuration, not an error. The caller decides
 // what to do without one, and both callers degrade rather than fail: no
-// webhook, and a templated check-in.
+// conversation, and a templated check-in.
 func modelStack(chatName, provider, apiKey, routingPath string,
 	st *store.Store, m *metrics.Metrics, log *slog.Logger) (*model.Client, *model.Routing, error) {
 	if chatName == "" {
@@ -444,45 +463,35 @@ func modelStack(chatName, provider, apiKey, routingPath string,
 	return model.New(log.With("component", "model"), routing, apiKey, st, m), routing, nil
 }
 
-// chatTransport resolves CHAT_TRANSPORT to an inbound webhook handler and
-// the conversation loop that drains it, or to (nil, nil) when nothing names
-// it — today's default outside of P1 testing, in which case
-// /webhook/telegram is never registered (internal/httpapi.New) and no
-// conversation loop is ever started.
+// inboundTransport builds the half that listens: the routes telegram-service
+// calls, and the loop that works through the messages it forwards. Reminders on
+// Telegram are enough to want both, because the coach's buttons and commands have
+// to go somewhere. The AI conversation behind them exists only when
+// CHAT_TRANSPORT asks for one.
 //
 // An unknown non-empty name is a boot failure, same reasoning as
-// notifyTransport: a typo that quietly ran with no inbound route would be a
-// container that looks entirely healthy and simply never hears from anyone.
-//
-// Since session 17 it no longer builds the model client — modelStack does,
-// one level up, because the reconciler's check-in composer needs the same
-// one. What still lives or dies with CHAT_TRANSPORT is the inbound half:
-// the webhook, the tool catalog, and the escalation ladder.
-func chatTransport(name string, tg config.Telegram,
+// notifyTransport: a typo that quietly ran with no inbound route would look
+// entirely healthy and simply never hear from anyone.
+func inboundTransport(chat string, tg config.Telegram,
 	client *model.Client, routing *model.Routing, personaPath string,
-	st *store.Store, mat *materializer.Materializer, table *defaults.Table, defaultTZ *time.Location,
-	m *metrics.Metrics, log *slog.Logger) (http.Handler, *conversation.Intake, error) {
-	switch name {
-	case "":
-		return nil, nil, nil
-	case config.TelegramTransport:
-		tools := agent.New(st, mat, table, defaultTZ, m)
-		chatSender := telegram.New(tg.BotToken, tg.AllowedSenderID)
-		ladder := conversation.New(client, tools, routing, st, table, personaPath, defaultTZ, chatSender)
-		intake := conversation.NewIntake(ladder)
-
-		// chatSender is handed to the webhook as well as to the ladder: a button
-		// tap is answered and its message edited on the same bot and the same
-		// chat the reminder went out on, so there is nothing to construct twice.
-		// st is passed as the resolver — the same *store.Store the HTTP endpoint
-		// holds, reached through the same two methods, which is how a tap and a
-		// web click cannot end up with different transition rules (D-014).
-		inbound := telegram.NewInbound(tg.WebhookSecret, tg.AllowedSenderID,
-			st, st, chatSender, intake, m, defaultTZ, log.With("transport", telegram.Name))
-		return inbound, intake, nil
-	default:
-		return nil, nil, fmt.Errorf("config: CHAT_TRANSPORT %q is not a known adapter", name)
+	ws *workspace.Service, console *coach.Coach,
+	mat *materializer.Materializer, table *defaults.Table, defaultTZ *time.Location,
+	m *metrics.Metrics, log *slog.Logger, notify string) (*telegram.Inbound, *conversation.Intake, error) {
+	if chat != "" && chat != config.TelegramTransport {
+		return nil, nil, fmt.Errorf("config: CHAT_TRANSPORT %q is not a known adapter", chat)
 	}
+	if chat == "" && notify != config.TelegramTransport {
+		return nil, nil, nil
+	}
+	st := ws.Store()
+	sender := telegram.New(tg.ServiceURL, tg.ServiceToken)
+	inbox := coach.Inbox{Coach: console, Out: sender}
+	if chat != "" {
+		tools := agent.New(st, mat, table, defaultTZ, m)
+		inbox.Next = conversation.New(client, tools, routing, st, table, personaPath, defaultTZ, sender)
+	}
+	in := telegram.NewInbound(tg.ServiceToken, st, console, m, log.With("transport", telegram.Name))
+	return in, conversation.NewIntake(st, inbox), nil
 }
 
 // pendingOverdue answers navi_pending_overdue at scrape time. NaN rather than

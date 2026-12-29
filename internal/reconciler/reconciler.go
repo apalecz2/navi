@@ -84,9 +84,7 @@ type Store interface {
 }
 
 // Notifier is the outbound half of a transport and nothing else, on the same
-// argument scheduler.Notifier makes: omitting Receive keeps this loop unable to
-// read messages, which is true of it and will stay true when the reply path
-// lands in a separate component.
+// argument scheduler.Notifier makes.
 type Notifier interface {
 	Name() string
 	Capabilities() transport.Capabilities
@@ -238,9 +236,13 @@ func (r *Reconciler) Reconcile(ctx context.Context, now time.Time) (Result, erro
 	}
 
 	date := local.Format(domain.DateLayout)
-	midnight := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location())
 
-	outstanding, err := r.store.ListUnreconciled(ctx, midnight, now, r.globalAt, slot)
+	// From yesterday's midnight, not today's: a 22:00 reminder comes after the
+	// evening pass and nothing else would ever ask about it. Rows yesterday's
+	// pass did ask about carry reconciled_at and are not asked about again.
+	from := time.Date(local.Year(), local.Month(), local.Day()-1, 0, 0, 0, 0, local.Location())
+
+	outstanding, err := r.store.ListUnreconciled(ctx, from, now, r.globalAt, slot)
 	if err != nil {
 		return Result{}, err
 	}

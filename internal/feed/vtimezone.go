@@ -95,3 +95,9 @@ func vtimezone(loc *time.Location, from, to time.Time) *ical.Component {
 			wall.Hour(), wall.Minute(), wall.Second(), 0, time.UTC), fromOff, toOff, abbrev)
 	}
 }
+
+// VTimezone is vtimezone for the calendar sync, which has to describe the same
+// zones to the same clients.
+func VTimezone(loc *time.Location, from, to time.Time) *ical.Component {
+	return vtimezone(loc, from, to)
+}

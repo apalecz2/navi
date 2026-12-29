@@ -13,7 +13,7 @@ const childOccurrence = `-- name: ChildOccurrence :one
 SELECT id, item_id, starts_at, ends_at, status, is_override, parent_occurrence_id,
     snooze_depth, notified_at, reconciled_at, resolved_at, resolution_note,
     resolution_source, message_text, message_model, message_generated_at,
-    generation_attempts, generation_pass, created_at, message_basis
+    generation_attempts, generation_pass, created_at, message_basis, original_starts_at
 FROM occurrences
 WHERE parent_occurrence_id = ?
 `
@@ -54,6 +54,7 @@ func (q *Queries) ChildOccurrence(ctx context.Context, parentOccurrenceID *strin
 		&i.GenerationPass,
 		&i.CreatedAt,
 		&i.MessageBasis,
+		&i.OriginalStartsAt,
 	)
 	return i, err
 }
@@ -111,7 +112,7 @@ INSERT INTO occurrences (
 ) VALUES (
   ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 )
-RETURNING id, item_id, starts_at, ends_at, status, is_override, parent_occurrence_id, snooze_depth, notified_at, reconciled_at, resolved_at, resolution_note, resolution_source, message_text, message_model, message_generated_at, generation_attempts, generation_pass, created_at, message_basis
+RETURNING id, item_id, starts_at, ends_at, status, is_override, parent_occurrence_id, snooze_depth, notified_at, reconciled_at, resolved_at, resolution_note, resolution_source, message_text, message_model, message_generated_at, generation_attempts, generation_pass, created_at, message_basis, original_starts_at
 `
 
 type CreateOccurrenceParams struct {
@@ -162,6 +163,7 @@ func (q *Queries) CreateOccurrence(ctx context.Context, arg CreateOccurrencePara
 		&i.GenerationPass,
 		&i.CreatedAt,
 		&i.MessageBasis,
+		&i.OriginalStartsAt,
 	)
 	return i, err
 }
@@ -190,7 +192,7 @@ func (q *Queries) DeleteFuturePendingOccurrence(ctx context.Context, arg DeleteF
 }
 
 const getOccurrence = `-- name: GetOccurrence :one
-SELECT id, item_id, starts_at, ends_at, status, is_override, parent_occurrence_id, snooze_depth, notified_at, reconciled_at, resolved_at, resolution_note, resolution_source, message_text, message_model, message_generated_at, generation_attempts, generation_pass, created_at, message_basis FROM occurrences
+SELECT id, item_id, starts_at, ends_at, status, is_override, parent_occurrence_id, snooze_depth, notified_at, reconciled_at, resolved_at, resolution_note, resolution_source, message_text, message_model, message_generated_at, generation_attempts, generation_pass, created_at, message_basis, original_starts_at FROM occurrences
 WHERE id = ?
 `
 
@@ -218,6 +220,7 @@ func (q *Queries) GetOccurrence(ctx context.Context, id string) (Occurrence, err
 		&i.GenerationPass,
 		&i.CreatedAt,
 		&i.MessageBasis,
+		&i.OriginalStartsAt,
 	)
 	return i, err
 }
@@ -617,64 +620,8 @@ func (q *Queries) ListDueOccurrences(ctx context.Context, arg ListDueOccurrences
 	return items, nil
 }
 
-const listFutureOccurrencesForItem = `-- name: ListFutureOccurrencesForItem :many
-SELECT id, item_id, starts_at, ends_at, status, is_override, parent_occurrence_id, snooze_depth, notified_at, reconciled_at, resolved_at, resolution_note, resolution_source, message_text, message_model, message_generated_at, generation_attempts, generation_pass, created_at, message_basis FROM occurrences
-WHERE item_id = ?
-  AND starts_at > ?
-ORDER BY starts_at, id
-`
-
-type ListFutureOccurrencesForItemParams struct {
-	ItemID   string
-	StartsAt string
-}
-
-func (q *Queries) ListFutureOccurrencesForItem(ctx context.Context, arg ListFutureOccurrencesForItemParams) ([]Occurrence, error) {
-	rows, err := q.db.QueryContext(ctx, listFutureOccurrencesForItem, arg.ItemID, arg.StartsAt)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Occurrence{}
-	for rows.Next() {
-		var i Occurrence
-		if err := rows.Scan(
-			&i.ID,
-			&i.ItemID,
-			&i.StartsAt,
-			&i.EndsAt,
-			&i.Status,
-			&i.IsOverride,
-			&i.ParentOccurrenceID,
-			&i.SnoozeDepth,
-			&i.NotifiedAt,
-			&i.ReconciledAt,
-			&i.ResolvedAt,
-			&i.ResolutionNote,
-			&i.ResolutionSource,
-			&i.MessageText,
-			&i.MessageModel,
-			&i.MessageGeneratedAt,
-			&i.GenerationAttempts,
-			&i.GenerationPass,
-			&i.CreatedAt,
-			&i.MessageBasis,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listOccurrencesForItem = `-- name: ListOccurrencesForItem :many
-SELECT id, item_id, starts_at, ends_at, status, is_override, parent_occurrence_id, snooze_depth, notified_at, reconciled_at, resolved_at, resolution_note, resolution_source, message_text, message_model, message_generated_at, generation_attempts, generation_pass, created_at, message_basis FROM occurrences
+SELECT id, item_id, starts_at, ends_at, status, is_override, parent_occurrence_id, snooze_depth, notified_at, reconciled_at, resolved_at, resolution_note, resolution_source, message_text, message_model, message_generated_at, generation_attempts, generation_pass, created_at, message_basis, original_starts_at FROM occurrences
 WHERE item_id = ?
 ORDER BY starts_at, id
 `
@@ -709,6 +656,7 @@ func (q *Queries) ListOccurrencesForItem(ctx context.Context, itemID string) ([]
 			&i.GenerationPass,
 			&i.CreatedAt,
 			&i.MessageBasis,
+			&i.OriginalStartsAt,
 		); err != nil {
 			return nil, err
 		}
@@ -792,6 +740,68 @@ func (q *Queries) ListOccurrencesInRange(ctx context.Context, arg ListOccurrence
 	return items, nil
 }
 
+const listOccurrencesToPlan = `-- name: ListOccurrencesToPlan :many
+SELECT id, item_id, starts_at, ends_at, status, is_override, parent_occurrence_id, snooze_depth, notified_at, reconciled_at, resolved_at, resolution_note, resolution_source, message_text, message_model, message_generated_at, generation_attempts, generation_pass, created_at, message_basis, original_starts_at FROM occurrences
+WHERE item_id = ?
+  AND (starts_at >= ? OR original_starts_at >= ?)
+ORDER BY starts_at, id
+`
+
+type ListOccurrencesToPlanParams struct {
+	ItemID           string
+	StartsAt         string
+	OriginalStartsAt *string
+}
+
+// ListOccurrencesToPlan is what the materializer plans against: an item's future
+// rows plus the recent past, because a reminder that already fired this week
+// still counts towards "three times a week". original_starts_at is there for a
+// row moved earlier than that, whose slot is still ahead.
+func (q *Queries) ListOccurrencesToPlan(ctx context.Context, arg ListOccurrencesToPlanParams) ([]Occurrence, error) {
+	rows, err := q.db.QueryContext(ctx, listOccurrencesToPlan, arg.ItemID, arg.StartsAt, arg.OriginalStartsAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Occurrence{}
+	for rows.Next() {
+		var i Occurrence
+		if err := rows.Scan(
+			&i.ID,
+			&i.ItemID,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.Status,
+			&i.IsOverride,
+			&i.ParentOccurrenceID,
+			&i.SnoozeDepth,
+			&i.NotifiedAt,
+			&i.ReconciledAt,
+			&i.ResolvedAt,
+			&i.ResolutionNote,
+			&i.ResolutionSource,
+			&i.MessageText,
+			&i.MessageModel,
+			&i.MessageGeneratedAt,
+			&i.GenerationAttempts,
+			&i.GenerationPass,
+			&i.CreatedAt,
+			&i.MessageBasis,
+			&i.OriginalStartsAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnreconciled = `-- name: ListUnreconciled :many
 SELECT o.id, o.item_id, o.starts_at, o.status, i.title
 FROM occurrences o
@@ -825,9 +835,10 @@ type ListUnreconciledRow struct {
 }
 
 // ListUnreconciled is what the daily check-in asks about (K5): everything
-// still unresolved for the local day and never yet asked about, across every
-// item. The bounds are the day's local midnight and now, resolved in the
-// device zone, so an occurrence later today is future rather than outstanding.
+// still unresolved since yesterday and never yet asked about, across every
+// item. The bounds are yesterday's local midnight and now, resolved in the
+// device zone. Yesterday is in it for what fired after yesterday's pass,
+// and an occurrence later today is future rather than outstanding.
 //
 // Deliberately no notify_policy filter, which is the one difference from
 // ListDueOccurrences above. K5 wants silent items - which never pushed and
@@ -911,7 +922,7 @@ func (q *Queries) MarkReconciled(ctx context.Context, arg MarkReconciledParams) 
 
 const overrideFuturePendingOccurrence = `-- name: OverrideFuturePendingOccurrence :one
 UPDATE occurrences
-SET starts_at = ?, is_override = 1
+SET original_starts_at = starts_at, starts_at = ?, is_override = 1
 WHERE id = ?
   AND item_id = ?
   AND status = 'pending'
@@ -920,7 +931,7 @@ WHERE id = ?
 RETURNING id, item_id, starts_at, ends_at, status, is_override, parent_occurrence_id,
     snooze_depth, notified_at, reconciled_at, resolved_at, resolution_note,
     resolution_source, message_text, message_model, message_generated_at,
-    generation_attempts, generation_pass, created_at, message_basis
+    generation_attempts, generation_pass, created_at, message_basis, original_starts_at
 `
 
 type OverrideFuturePendingOccurrenceParams struct {
@@ -968,6 +979,7 @@ func (q *Queries) OverrideFuturePendingOccurrence(ctx context.Context, arg Overr
 		&i.GenerationPass,
 		&i.CreatedAt,
 		&i.MessageBasis,
+		&i.OriginalStartsAt,
 	)
 	return i, err
 }

@@ -242,9 +242,10 @@ function EventForm({ id, orig, data, close, at, to, task }: { id: string; orig: 
       const a = wall(Date.parse(src.starts_at) + shift, s.tz), b = wall(Date.parse(src.ends_at) + shift, s.tz)
       return { title: src.title, all: data.all_day, a: data.all_day ? a.slice(0, 10) : a, b: data.all_day ? addDays(b.slice(0, 10), -1) : b, rrule: data.rrule as string, location: src.location, notes: src.notes, remind: data.remind_minutes as number | null }
     }
-    const day = at?.slice(0, 10) ?? linked?.due_on ?? s.today
+    const civil = wall(Date.now(), s.tz).slice(0, 10)
+    const day = at?.slice(0, 10) ?? linked?.due_on ?? civil
     const next = hhmm(Math.min(23, Math.floor(mins(wall(Date.now(), s.tz).slice(11)) / 60) + 1) * 60)
-    const a = at?.includes('T') ? at : `${day}T${day === s.today ? next : '09:00'}`
+    const a = at?.includes('T') ? at : `${day}T${day === civil ? next : '09:00'}`
     return { title: linked?.title ?? '', all: false, a, b: to ?? stamp(a.slice(0, 10), mins(a.slice(11)) + (linked?.estimate_minutes || 60)), rrule: '', location: '', notes: '', remind: 10 as number | null }
   })
   const [scope, setScope] = useState<'one' | 'all'>('one')

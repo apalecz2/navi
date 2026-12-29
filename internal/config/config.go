@@ -381,10 +381,17 @@ func Load() (Config, error) {
 			cfg.Model.Provider, OpenRouterProvider, GeminiProvider)
 	}
 
-	// APIKey: the conversation loop's model client, wired in session 11.
-	// Required exactly when Chat is telegram, the same shape WebhookSecret
-	// uses — which underlying variable is required depends on Provider above.
-	if chatsTelegram {
+	switch v := strings.ToLower(envString("COMPANION", "")); v {
+	case "", "off", "false", "0":
+	case "on", "true", "1":
+		cfg.Companion = true
+	default:
+		return Config{}, fmt.Errorf("config: COMPANION: %q is not on or off", v)
+	}
+
+	// APIKey: only the companion talks to a model, so only it needs a key.
+	// Which variable holds it depends on Provider above.
+	if cfg.Companion {
 		if cfg.Model.APIKey, err = envRequiredString(apiKeyVar, ""); err != nil {
 			return Config{}, err
 		}
@@ -396,14 +403,6 @@ func Load() (Config, error) {
 	if u, err := url.Parse(cfg.PublicURL); cfg.PublicURL != "" && (err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" || u.Path != "") {
 		return Config{}, fmt.Errorf("config: PUBLIC_URL %q must be an address like https://navi.example.com", cfg.PublicURL)
 	}
-	switch v := strings.ToLower(envString("COMPANION", "")); v {
-	case "", "off", "false", "0":
-	case "on", "true", "1":
-		cfg.Companion = true
-	default:
-		return Config{}, fmt.Errorf("config: COMPANION: %q is not on or off", v)
-	}
-
 	cfg.CalDAV = CalDAV{URL: envString("CALDAV_URL", ""), Username: envString("CALDAV_USERNAME", ""), Calendar: envString("CALDAV_CALENDAR", "")}
 	if cfg.CalDAV.URL == "" {
 		cfg.CalDAV.URL = DefaultCalDAVURL

@@ -270,6 +270,8 @@ SELECT id, 'goal', title,
        CASE WHEN status = 'active' THEN NULL ELSE updated_at END
 FROM goals;
 UPDATE goals SET scope_id = item_id WHERE item_id IS NOT NULL;
+-- A goal tied to nothing was always reported by hand.
+UPDATE goals SET metric = 'percent' WHERE item_id IS NULL;
 
 INSERT INTO time_categories (id, name, color, counts_as, position) VALUES
   ('01JWS0CAT00000000000000001', 'Deep work', '#257de0', 'productive', 1),

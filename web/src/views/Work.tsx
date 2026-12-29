@@ -63,8 +63,11 @@ export function Burndown({ scope, wide }: { scope: string | null; wide?: boolean
   const [unit, setUnit] = useState<'tasks' | 'minutes'>('tasks')
   const [weeks, setWeeks] = useState<'2' | '4' | '12'>('4')
   const from = addDays(s.today, -7 * +weeks)
-  const { data } = useQuery<Burn[]>(`/burndown?scope=${scope ?? ''}&from=${from}&to=${s.today}&unit=${unit}`)
-  if (!data) return <div className="skeleton" />
+  const { data: raw } = useQuery<Burn[]>(`/burndown?scope=${scope ?? ''}&from=${from}&to=${s.today}&unit=${unit}`)
+  if (!raw) return <div className="skeleton" />
+  // Start where the work did, not on weeks of nothing before it.
+  const began = raw.findIndex((d) => d.total > 0)
+  const data = began > 0 ? raw.slice(Math.min(began, raw.length - 2)) : raw
   const say = (n: number) => (unit === 'minutes' ? dur(n) : String(n))
   const top = Math.max(1, ...data.map((d) => d.total))
   const W = 640, H = wide ? 220 : 170, L = 8, R = 46, T = 10, B = 22
@@ -124,7 +127,8 @@ export function GoalsPage() {
 }
 export function GoalHistory({ g }: { g: Goal }) {
   const { data } = useQuery<Goal[]>(`/goals/${g.id}/history`)
-  if (!data || data.length < 2) return null
+  if (!data) return null
+  if (data.length < 2) return <p className="dim">This is the first one.</p>
   const rows = [...data].sort((a, b) => a.period_start.localeCompare(b.period_start))
   const top = Math.max(1, ...rows.map((r) => Math.max(r.done, r.target)))
   return <div className="columns tall" role="img" aria-label={rows.map((r) => `${monthDay(r.period_start)}: ${amount(r, r.done)} of ${amount(r, r.target)}`).join(', ')}><u style={{ bottom: (g.target / top) * 100 + '%' }} />

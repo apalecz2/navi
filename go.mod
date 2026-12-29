@@ -3,7 +3,6 @@ module github.com/aidenpaleczny/navi
 go 1.25.0
 
 require (
-	github.com/a-h/templ v0.3.1020
 	github.com/invopop/jsonschema v0.14.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/oklog/ulid/v2 v2.1.2

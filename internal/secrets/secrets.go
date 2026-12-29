@@ -33,6 +33,10 @@ import (
 // path token.
 const CalendarTokenFile = "calendar_token"
 
+// AccessKeyFile holds the key Claude connects with. Deleting it and restarting
+// makes a new one.
+const AccessKeyFile = "access_key"
+
 // Bytes of entropy per generated secret. 32 bytes is 256 bits, which is beyond
 // argument for a value that appears in a URL path and is never rotated on a
 // schedule.

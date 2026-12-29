@@ -183,9 +183,14 @@ func New(cfg config.HTTP, log *slog.Logger, h *health.Registry, m *metrics.Metri
 		mux.Handle("POST /webhook/telegram", chatWebhook)
 	}
 
+	// Access authenticates the browser with a cookie, so a page on another site
+	// could otherwise make it act. Requests that are not from a browser carry
+	// neither header this reads and pass through.
+	guard := http.NewCrossOriginProtection()
+
 	return &http.Server{
 		Addr:    cfg.Addr,
-		Handler: recoverPanic(log)(logRequests(log)(mux)),
+		Handler: recoverPanic(log)(logRequests(log)(guard.Handler(mux))),
 
 		// A read header timeout is the one timeout that is always right to set:
 		// without it a stalled client holds a connection open indefinitely.

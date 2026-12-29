@@ -17,6 +17,7 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +35,28 @@ type Config struct {
 	Transport Transport
 	Telegram  Telegram
 	Model     Model
+	CalDAV    CalDAV
+
+	// PublicURL is where a browser reaches this service from outside, such as
+	// https://navi.example.com. Messages link to it and Claude signs in
+	// through it. Empty leaves links out.
+	PublicURL string
+
+	// Companion runs the older AI loops (written check-ins, briefing, digest,
+	// proposals, reworded reminders) in place of the coach's own messages. Off
+	// by default: the coach asks for less and needs no model.
+	Companion bool
 }
+
+// CalDAV is the calendar account to sync with. Password is borrowed: for iCloud
+// it is an app-specific password, never the account's own. An empty Username
+// means no sync.
+type CalDAV struct {
+	URL, Username, Password, Calendar string
+}
+
+// DefaultCalDAVURL is iCloud's server.
+const DefaultCalDAVURL = "https://caldav.icloud.com/"
 
 // HTTP configures the API listener.
 type HTTP struct {
@@ -370,6 +392,31 @@ func Load() (Config, error) {
 		cfg.Model.APIKey = envString(apiKeyVar, "")
 	}
 
+	cfg.PublicURL = strings.TrimRight(envString("PUBLIC_URL", ""), "/")
+	if u, err := url.Parse(cfg.PublicURL); cfg.PublicURL != "" && (err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" || u.Path != "") {
+		return Config{}, fmt.Errorf("config: PUBLIC_URL %q must be an address like https://navi.example.com", cfg.PublicURL)
+	}
+	switch v := strings.ToLower(envString("COMPANION", "")); v {
+	case "", "off", "false", "0":
+	case "on", "true", "1":
+		cfg.Companion = true
+	default:
+		return Config{}, fmt.Errorf("config: COMPANION: %q is not on or off", v)
+	}
+
+	cfg.CalDAV = CalDAV{URL: envString("CALDAV_URL", ""), Username: envString("CALDAV_USERNAME", ""), Calendar: envString("CALDAV_CALENDAR", "")}
+	if cfg.CalDAV.URL == "" {
+		cfg.CalDAV.URL = DefaultCalDAVURL
+	}
+	if cfg.CalDAV.Calendar == "" {
+		cfg.CalDAV.Calendar = "Navi"
+	}
+	if cfg.CalDAV.Username != "" {
+		if cfg.CalDAV.Password, err = envRequiredString("CALDAV_PASSWORD", ""); err != nil {
+			return Config{}, err
+		}
+	}
+
 	return cfg, nil
 }
 
@@ -398,6 +445,9 @@ func (c Config) LogValue() slog.Value {
 		// but which provider was chosen still belongs in the line an operator
 		// reads first.
 		slog.String("model_provider", c.Model.Provider),
+		slog.String("public_url", c.PublicURL),
+		slog.Bool("companion", c.Companion),
+		slog.Bool("calendar_sync", c.CalDAV.Username != ""),
 	)
 }
 

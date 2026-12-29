@@ -44,6 +44,7 @@ and [D-023](08-decisions.md#d-023-metrics-and-dashboards-are-part-of-the-system-
 | [09-roadmap.md](09-roadmap.md) | Phased build plan with exit criteria |
 | [10-open-questions.md](10-open-questions.md) | Deferred decisions and known unknowns |
 | [11-goals-spec.md](11-goals-spec.md) | Goals, progress tracking, velocity, and the morning briefing (P3.5, built) |
+| [12-workspace-plan.md](12-workspace-plan.md) | Proposed: the map-based workspace, its data model and build order (not built) |
 
 ## Glossary
 

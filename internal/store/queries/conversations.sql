@@ -19,6 +19,30 @@ SELECT * FROM conversations
 ORDER BY created_at DESC, id DESC
 LIMIT ?;
 
+-- ListConversationHistory is what a turn is shown of the turns before it. A user
+-- row still waiting is left out: it is either the message being answered, which
+-- the caller appends itself, or a later one whose turn has not come.
+--
+-- name: ListConversationHistory :many
+SELECT * FROM conversations
+WHERE role <> 'user' OR handled_at IS NOT NULL
+ORDER BY created_at DESC, id DESC
+LIMIT ?;
+
+-- name: NextWaitingMessage :one
+SELECT * FROM conversations
+WHERE role = 'user' AND handled_at IS NULL AND transport IS NOT NULL
+ORDER BY created_at, id
+LIMIT 1;
+
+-- name: MarkMessageHandled :exec
+UPDATE conversations SET handled_at = ?
+WHERE id = ? AND handled_at IS NULL;
+
+-- name: DeleteConversationsOlderThan :execrows
+DELETE FROM conversations
+WHERE created_at < ?;
+
 -- LatestContextRef is the most recent context_ref matching a prefix pattern -
 -- 'reconcile:%' for a check-in, and the same shape for the briefing P3.5 adds.
 -- It is what names the open question in the agent's Context ref block: the

@@ -127,7 +127,11 @@ func (rq request) expandFixed(eligible []*domain.Occurrence) ([]slot, error) {
 		if !rq.wanted(at) {
 			continue
 		}
-		slots = append(slots, slot{at: at, have: firstAt(eligible, at)})
+		have := firstAt(eligible, at)
+		if have == nil {
+			have = movedFrom(eligible, d, rq.loc)
+		}
+		slots = append(slots, slot{at: at, have: have})
 	}
 	return slots, nil
 }
@@ -197,13 +201,17 @@ func (rq request) expandFuzzy(eligible []*domain.Occurrence) ([]slot, error) {
 		// Rows already in this period count towards the target, but only if the
 		// current schedule would still have produced them. A row left over from
 		// a window or a day-set that has since been edited is not a slot this
-		// schedule wants, so it frees its place rather than blocking it.
+		// schedule wants, so it frees its place rather than blocking it. One that
+		// already fired counts whatever the schedule says now: it was a reminder.
 		taken := make([]time.Time, 0, target)
 		for _, occ := range eligible {
 			if len(taken) >= target {
 				break
 			}
-			if !b.holds(occ.StartsAt) || !fits(occ.StartsAt, rq.loc, allowed, w) {
+			if !b.holds(occ.SlotAt()) {
+				continue
+			}
+			if occ.StartsAt.After(rq.run.now) && !fits(occ.SlotAt(), rq.loc, allowed, w) {
 				continue
 			}
 			slots = append(slots, slot{at: occ.StartsAt, have: occ})
@@ -378,7 +386,18 @@ func scaleCount(count int, usable, full time.Duration) int {
 // predicate for the two kinds whose times are not drawn.
 func firstAt(eligible []*domain.Occurrence, at time.Time) *domain.Occurrence {
 	for _, occ := range eligible {
-		if occ.StartsAt.Equal(at) {
+		if occ.SlotAt().Equal(at) {
+			return occ
+		}
+	}
+	return nil
+}
+
+// movedFrom finds a row that was moved away from this local date. By date and not
+// by instant, so a later change of time or timezone does not bring the slot back.
+func movedFrom(eligible []*domain.Occurrence, d localDate, loc *time.Location) *domain.Occurrence {
+	for _, occ := range eligible {
+		if occ.OriginalStartsAt != nil && dateOf(occ.OriginalStartsAt.In(loc)) == d {
 			return occ
 		}
 	}
@@ -390,7 +409,7 @@ func firstAt(eligible []*domain.Occurrence, at time.Time) *domain.Occurrence {
 // edited schedule and does not fill the date.
 func firstOnDate(eligible []*domain.Occurrence, d localDate, loc *time.Location, w schedule.Window) *domain.Occurrence {
 	for _, occ := range eligible {
-		local := occ.StartsAt.In(loc)
+		local := occ.SlotAt().In(loc)
 		if dateOf(local) != d {
 			continue
 		}

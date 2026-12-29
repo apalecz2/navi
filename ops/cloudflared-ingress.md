@@ -35,12 +35,19 @@ resolve `navi`, and the rule's `service:` must be `http://localhost:8010`.
 
 ## 2. Ingress rules
 
-The app answers on every path, so the tunnel passes everything except metrics:
+The app answers on every path, so the tunnel passes everything except Telegram's
+webhook and two paths meant only for the container network:
 
 ```yaml
 ingress:
+  # Telegram's webhook goes to telegram-service, not to navi (D-031).
   - hostname: navi.example.com
-    path: ^/metrics
+    path: ^/webhook/telegram$
+    service: http://telegram-service:8000
+
+  # Refused at the edge.
+  - hostname: navi.example.com
+    path: ^/(metrics|internal)(/.*)?$
     service: http_status:404
 
   - hostname: navi.example.com
@@ -49,8 +56,9 @@ ingress:
   - service: http_status:404
 ```
 
-`/metrics` describes usage in detail and Prometheus scrapes it over the
-container network, so nothing outside the host needs it. Litestream's metrics
+`/internal/*` is refused because only telegram-service calls it, over the
+container network. `/metrics` describes usage in detail and Prometheus scrapes it
+over the same network, so nothing outside the host needs it. Litestream's metrics
 are on `navi:9200`, which no rule here can reach.
 
 ## 3. Protection per path
@@ -65,7 +73,7 @@ its own credential:
 | `/mcp` | Bypass Access: needs the access key or a token from it |
 | `/oauth/*`, `/.well-known/oauth-*` | Bypass Access: how Claude signs in; approving asks for the access key |
 | `/calendar/*` (the feed, not the `/calendar` page) | Bypass Access: long random path token |
-| `/webhook/*` | Bypass Access: shared secret and sender allowlist. Only used if you set `TELEGRAM_WEBHOOK_SECRET` |
+| `/webhook/telegram` | Bypass Access: goes to telegram-service, which checks a shared secret and the sender allowlist |
 | `/healthz` | Bypass Access: open |
 
 **`/calendar` is live (session 24) and must stay outside Access.** The ingress
@@ -116,11 +124,16 @@ your hostname and `you@example.com` with your email.
 6. **Create a second application for the paths that carry their own key.** Name
    `navi-open`, policy `navi-bypass`, and these destinations on
    `navi.example.com`: `mcp`, `oauth/*`, `.well-known/*`, `calendar/*`,
-   `healthz`, and `webhook/*` if you use the webhook. Cloudflare applies the
-   most specific path, so everything else still asks for the PIN.
+   `healthz` and `webhook/telegram`. Cloudflare applies the most specific path, so
+   everything else still asks for the PIN. Telegram cannot pass it: telegram-service
+   protects the webhook with a shared secret and the sender allowlist.
 7. **Add the tunnel's public hostname.** *Networks → Tunnels →* your tunnel →
    *Edit → Published application routes (Public Hostname) → Add*:
-   Hostname `navi.example.com`, Service type `HTTP`, URL `navi:8000`. If you
+   Hostname `navi.example.com`, Service type `HTTP`, URL `navi:8000`.
+   Then add a second route and put it **above** that one: the same hostname,
+   Path `webhook/telegram`, URL `telegram-service:8000`. Add two more above it
+   for the same hostname, Paths `^/metrics` and `^/internal`, both with Service
+   type `HTTP_STATUS`, URL `404`. If you
    manage ingress through a local `config.yml` instead, use the rules in
    section 2 and skip this step. Save.
 8. **Verify, once, by hand.**
@@ -133,12 +146,13 @@ your hostname and `you@example.com` with your email.
    - `curl -i https://navi.example.com/api/ws/state` with no cookie: expect a
      `302` to `cloudflareaccess.com` (or `403`), **not** JSON.
    - `curl -i https://navi.example.com/metrics`: expect `404`.
+   - `curl -i -X POST https://navi.example.com/internal/messages`: expect `404`.
    - `curl -i https://navi.example.com/healthz`: expect `200`.
    - Telegram: send the bot a message; it should still reply (the webhook
      is unaffected).
-9. **Set the Telegram webhook** only if you chose the webhook, and only after
-   steps 4–8 pass, to `https://navi.example.com/webhook/telegram`. Without
-   `TELEGRAM_WEBHOOK_SECRET` Navi polls and there is nothing to set.
+9. **Set the Telegram webhook**, after steps 4–8 pass, to
+   `https://navi.example.com/webhook/telegram`, with telegram-service's
+   `TELEGRAM_WEBHOOK_SECRET` as its `secret_token`.
 
 Tip: if the installed PWA ever shows a login page instead of the app, open it
 once in the browser to refresh the Access session; the manifest is already

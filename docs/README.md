@@ -10,7 +10,7 @@ which documents 01 to 11 specify and which still runs underneath.
 Everything in [12-workspace-plan.md](12-workspace-plan.md) is built; what differs
 from the plan is noted at its top. The chat companion of P1 to P5 is still here
 and off unless `COMPANION=on`. Where an older document disagrees with 12 or with
-D-026 to D-030 in [08-decisions.md](08-decisions.md), the newer one holds.
+D-026 to D-031 in [08-decisions.md](08-decisions.md), the newer one holds.
 
 Not yet done against real accounts: Apple Calendar (tested against Radicale, not
 iCloud), claude.ai as a client (tested with the MCP SDK and a scripted sign-in),
@@ -20,8 +20,9 @@ and the tunnel.
 
 Go and SQLite in WAL mode, with a React app built by Vite and embedded in the
 binary. One process runs the HTTP API, the MCP server and the background loops,
-behind a Cloudflare Tunnel, with Litestream replicating to R2 and Prometheus and
-Grafana alongside.
+behind a Cloudflare Tunnel, with Litestream replicating to R2. Telegram runs in
+the separate telegram-service repository, and Prometheus and Grafana in
+server-monitoring.
 
 ## Documents
 

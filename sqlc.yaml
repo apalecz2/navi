@@ -41,7 +41,9 @@ sql:
       - "internal/store/migrations/0003_conversations_dedup.sql"
       - "internal/store/migrations/0005_goals.sql"
       - "internal/store/migrations/0008_message_basis.sql"
-      # 0009 is hand-queried (internal/store/ws_*.go) and sqlc rejects its
+      - "internal/store/migrations/0009_original_starts_at.sql"
+      - "internal/store/migrations/0010_conversation_handled_at.sql"
+      # 0011 is hand-queried (internal/store/ws_*.go) and sqlc rejects its
       # expression index, so it is not listed; it only adds defaulted columns.
     queries: "internal/store/queries"
     gen:

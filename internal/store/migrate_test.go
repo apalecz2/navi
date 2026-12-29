@@ -5,11 +5,78 @@ import (
 	"database/sql"
 	"io"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"testing"
 
 	"github.com/aidenpaleczny/navi/internal/config"
 )
+
+// Both numberings the workspace schema has had must end in the same place.
+func TestAnEarlyWorkspaceDatabaseComesAcross(t *testing.T) {
+	ctx := context.Background()
+	all, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	early := config.Data{Dir: t.TempDir()}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(early.Dir, "navi.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range all {
+		if m.version == 9 || m.version == 10 {
+			continue
+		}
+		if m.version == 11 {
+			m.version = 9
+		}
+		if err := applyMigration(ctx, db, m); err != nil {
+			t.Fatal(m.name, err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	want := schemaAfterOpen(t, config.Data{Dir: t.TempDir()})
+	for range 2 { // the second start must find nothing left to do
+		if got := schemaAfterOpen(t, early); !maps.Equal(got, want) {
+			t.Fatalf("schema %v\nwant %v", got, want)
+		}
+	}
+}
+
+// schemaAfterOpen returns every column and index, and the version.
+func schemaAfterOpen(t *testing.T, data config.Data) map[string]string {
+	t.Helper()
+	ctx := context.Background()
+	s, err := Open(ctx, data, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rows, err := s.reader.QueryContext(ctx, `SELECT m.name || '.' || c.name, c.type || ' ' || c."notnull" || ' ' || COALESCE(c.dflt_value, '')
+FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table'
+UNION ALL SELECT name, tbl_name FROM sqlite_master WHERE type = 'index'
+UNION ALL SELECT key, value FROM kv WHERE key = 'schema_version'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]string{}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			t.Fatal(err)
+		}
+		got[k] = v
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
 
 // The installation this ships to has months of history in the old schema. All
 // of it must come through, and turn up on the map.
@@ -25,7 +92,7 @@ func TestAnOldDatabaseComesAcross(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, m := range all {
-		if m.version < 9 {
+		if m.version < 11 {
 			if err := applyMigration(ctx, db, m); err != nil {
 				t.Fatal(m.name, err)
 			}

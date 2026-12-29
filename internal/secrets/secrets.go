@@ -1,9 +1,9 @@
 // Package secrets generates and persists the credentials this deployment owns
 // rather than borrows.
 //
-// The distinction is the whole point. The Telegram bot token and the webhook
-// secret are issued by someone else and arrive through the environment; they
-// are config. A calendar path token is minted here, has no issuer, and would
+// The distinction is the whole point. The model API key and the
+// telegram-service token are set outside this process and arrive through the
+// environment; they are config. A calendar path token is minted here, has no issuer, and would
 // otherwise be tempting to give a default value — which is the failure that
 // survives being copied to a second machine, because a default signing key is
 // indistinguishable from no signing key at all (D10, D9).

@@ -56,6 +56,10 @@ func migrate(ctx context.Context, db *sql.DB, log *slog.Logger) error {
 		return err
 	}
 
+	if current, err = adoptEarlyWorkspace(ctx, db, all, current); err != nil {
+		return err
+	}
+
 	applied := 0
 	for _, m := range all {
 		if m.version <= current {
@@ -72,6 +76,35 @@ func migrate(ctx context.Context, db *sql.DB, log *slog.Logger) error {
 		log.Debug("schema up to date", "version", current)
 	}
 	return nil
+}
+
+// adoptEarlyWorkspace brings in a database created while the workspace schema was
+// numbered 0009, before the two migrations that now come ahead of it. They touch
+// none of its tables, so running them late gives the same schema. One
+// transaction, because in between the version would describe neither numbering.
+func adoptEarlyWorkspace(ctx context.Context, db *sql.DB, all []migration, current int) (int, error) {
+	if current != 9 {
+		return current, nil
+	}
+	var early int
+	if err := db.QueryRowContext(ctx,
+		`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'objects'`,
+	).Scan(&early); err != nil {
+		return 0, fmt.Errorf("store: read schema state: %w", err)
+	}
+	if early == 0 {
+		return current, nil
+	}
+	late := migration{version: 11, name: "0009 and 0010 after the workspace"}
+	for _, m := range all {
+		if m.version == 9 || m.version == 10 {
+			late.body += m.body + "\n"
+		}
+	}
+	if err := applyMigration(ctx, db, late); err != nil {
+		return 0, fmt.Errorf("store: apply migration %s: %w", late.name, err)
+	}
+	return late.version, nil
 }
 
 // applyMigration runs one file and records its version in the same transaction.

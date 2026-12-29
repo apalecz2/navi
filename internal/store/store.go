@@ -75,7 +75,7 @@ const txlock = "&_txlock=immediate"
 
 // readerConns bounds the read pool. Readers do not block each other in WAL
 // mode; this is a ceiling on file handles, not on concurrency, and four is more
-// than a single-user service with five loops and one HTTP listener will use.
+// than a single-user service with a handful of loops and one HTTP listener will use.
 const readerConns = 4
 
 // Store holds the two pools and the queries bound to the read pool.

@@ -30,7 +30,7 @@ type resolveRequest struct {
 // The spec fixes the request body and the idempotency table but not a response
 // schema, so this is designed here: the fields are exactly what was written,
 // under their column names, which is what lets a caller render the outcome
-// without a second GET. The same body is returned for an applied transition
+// without a second GET. The same shape is returned for an applied transition
 // and for a no-op, because in both cases it is the current state — which is
 // the whole reason those two rows of the table share a status code.
 //
@@ -46,13 +46,17 @@ type resolveResponse struct {
 	ResolutionNote   *string `json:"resolution_note"`
 	ResolutionSource *string `json:"resolution_source"`
 
+	// Applied is false when the occurrence was already in the requested state and
+	// nothing was written. telegram-service words its toast from it.
+	Applied bool `json:"applied"`
+
 	Chain chainResponse `json:"chain"`
 }
 
 // The status enum from the spec's request body is domain.ParseResolvableStatus,
-// not a map here, because there are three callers of it now — this endpoint, the
-// agent's bulk_resolve, and the Telegram callback handler — and a closed set
-// copied three times is a closed set that drifts.
+// not a map here, because there are two callers of it — this endpoint and the
+// agent's bulk_resolve — and a closed set copied twice is a closed set that
+// drifts.
 //
 // missed is a member of it, and deliberately unguarded. Per D-008 and K6 it
 // means "asked and got nothing", never "the clock passed midnight", and what
@@ -66,8 +70,8 @@ type resolveResponse struct {
 // resolutionSources mirrors the CHECK constraint on occurrences.resolution_source.
 //
 // All four are accepted because the column accepts all four. Three have a caller
-// as of session 15 — web, agent, and notification, which the Telegram callback
-// handler sends. sweeper arrives with reconciliation in P3.
+// as of session 15 — web, agent, and notification, which telegram-service
+// sends for a button tap. sweeper arrives with reconciliation in P3.
 var resolutionSources = map[string]domain.ResolutionSource{
 	string(domain.ResolvedByNotification): domain.ResolvedByNotification,
 	string(domain.ResolvedByWeb):          domain.ResolvedByWeb,
@@ -156,6 +160,7 @@ func toResolveResponse(res store.Resolution) resolveResponse {
 		ID:             occ.ID,
 		Status:         string(occ.Status),
 		ResolutionNote: occ.ResolutionNote,
+		Applied:        res.Outcome == domain.OutcomeApplied,
 		Chain:          toChainResponse(res.Chain),
 	}
 	if occ.ResolvedAt != nil {

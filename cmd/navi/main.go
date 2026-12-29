@@ -133,11 +133,11 @@ func run() error {
 
 	// The sweeper backfills the horizon by calling the materializer, so it holds
 	// the same instance the supervisor drives rather than one of its own.
-	// Built before chatTransport, which needs it too (the conversation
+	// Built before inboundTransport, which needs it too (the conversation
 	// loop's agent.Tools re-materializes on every write).
 	mat := materializer.New(log.With("loop", materializer.Name), st, cfg.Schedule.DefaultTZ)
 
-	// The model stack, built here rather than inside chatTransport because two
+	// The model stack, built here rather than inside inboundTransport because two
 	// components need it now: the conversation ladder and the reconciler's
 	// check-in composer.
 	//
@@ -169,13 +169,6 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// With a webhook secret Telegram calls in; without one the bot asks it for
-	// messages, which needs no public address at all.
-	var chatWebhook http.Handler
-	if inbound != nil && cfg.Telegram.WebhookSecret != "" {
-		chatWebhook = inbound
-	}
-
 	// Nil composer when there is no model client, which composeCheckIn treats
 	// as an ordinary template pass rather than as a failure.
 	var composer reconciler.Composer
@@ -216,13 +209,10 @@ func run() error {
 	// page are one computation (V6).
 	statsSvc := stats.New(st, cfg.Schedule.DefaultTZ)
 	if inbound != nil {
-		// Zero-value on start (RegisterLoop's argument): a webhook that has
+		// Zero-value on start (RegisterLoop's argument): an inbound route that has
 		// never seen a message should read as "no data yet" and not be
 		// missing from the series entirely.
 		m.RegisterInboundAccepted(telegram.Name)
-		m.RegisterInboundDropped("allowlist")
-		m.RegisterInboundDropped("queue_full")
-		m.RegisterInboundDropped("callback_decode")
 	}
 
 	// Loops run under their own context so shutdown can drain HTTP first and
@@ -247,9 +237,8 @@ func run() error {
 	// shape.
 	//
 	// The sources are the ones that have a caller. notification joins the set in
-	// the session that gave it one — the Telegram callback handler — and only
-	// when a chat webhook actually exists to receive a tap, on the same rule that
-	// gates the inbound counters above. sweeper still has none until
+	// the session that gave it one, and only when Telegram is wired in: a tap
+	// arrives through the resolve endpoint, sent by telegram-service (D-031). sweeper still has none until
 	// reconciliation, and registering it now would export a zero for something
 	// nothing can send.
 	resolutionSources := []domain.ResolutionSource{domain.ResolvedByWeb, domain.ResolvedByAgent}
@@ -304,9 +293,6 @@ func run() error {
 	}
 	if chatIntake != nil {
 		loops = append(loops, chatIntake.Loop())
-	}
-	if inbound != nil && chatWebhook == nil {
-		loops = append(loops, telegram.NewPoller(inbound, st, log.With("loop", telegram.PollerName)).Loop())
 	}
 
 	// The AI loops, all or none. Each has a template it falls back to, so a nil
@@ -366,7 +352,14 @@ func run() error {
 	connect := map[string]string{"url": cfg.PublicURL, "key": accessKey, "calendar_feed": "/calendar/" + calendarToken + ".ics"}
 	calFeed := feed.New(log.With("component", "feed"), st, calendarToken, cfg.Schedule.DefaultTZ)
 
-	srv := httpapi.New(cfg.HTTP, log, h, m, st, mat, claimFloor, cfg.Schedule.DefaultTZ, chatWebhook,
+	// Left nil, not a nil *Inbound, when nothing listens.
+	var forwarded httpapi.Mounter
+	if inbound != nil {
+		forwarded = inbound
+	}
+	// Taps on a reminder come in through the resolve route, so the store it uses
+	// is the one that still accepts them after the day has closed.
+	srv := httpapi.New(cfg.HTTP, log, h, m, workspace.Resolver{Store: st, WS: ws}, mat, claimFloor, cfg.Schedule.DefaultTZ, forwarded,
 		statsSvc,
 		web.New(),
 		calFeed,
@@ -432,7 +425,7 @@ func notifyTransport(name string, tg config.Telegram, log *slog.Logger) (schedul
 	case config.LoggingTransport:
 		return logging.New(log.With("transport", logging.Name)), nil
 	case config.TelegramTransport:
-		return telegram.New(tg.BotToken, tg.AllowedSenderID), nil
+		return telegram.New(tg.ServiceURL, tg.ServiceToken), nil
 	default:
 		return nil, fmt.Errorf("config: NOTIFY_TRANSPORT %q is not a known adapter", name)
 	}
@@ -443,13 +436,13 @@ func notifyTransport(name string, tg config.Telegram, log *slog.Logger) (schedul
 //
 // Two components read it — the conversation ladder and the reconciler's
 // check-in composer — which is why it is built here instead of inside
-// chatTransport. Both must get the same client: llm_calls, the tier metrics,
+// inboundTransport. Both must get the same client: llm_calls, the tier metrics,
 // and the provider validation are per-client, and a second one would report a
 // second system.
 //
 // A nil client is a supported configuration, not an error. The caller decides
 // what to do without one, and both callers degrade rather than fail: no
-// webhook, and a templated check-in.
+// conversation, and a templated check-in.
 func modelStack(chatName, provider, apiKey, routingPath string,
 	st *store.Store, m *metrics.Metrics, log *slog.Logger) (*model.Client, *model.Routing, error) {
 	if chatName == "" {
@@ -470,16 +463,18 @@ func modelStack(chatName, provider, apiKey, routingPath string,
 	return model.New(log.With("component", "model"), routing, apiKey, st, m), routing, nil
 }
 
-// inboundTransport builds the half that listens. Reminders on Telegram are
-// enough to want it: their buttons and the coach's have to go somewhere. The AI
-// conversation behind it exists only when CHAT_TRANSPORT asks for one.
+// inboundTransport builds the half that listens: the routes telegram-service
+// calls, and the loop that works through the messages it forwards. Reminders on
+// Telegram are enough to want both, because the coach's buttons and commands have
+// to go somewhere. The AI conversation behind them exists only when
+// CHAT_TRANSPORT asks for one.
 //
 // An unknown non-empty name is a boot failure, same reasoning as
 // notifyTransport: a typo that quietly ran with no inbound route would look
 // entirely healthy and simply never hear from anyone.
 func inboundTransport(chat string, tg config.Telegram,
 	client *model.Client, routing *model.Routing, personaPath string,
-	ws *workspace.Service, console telegram.Console,
+	ws *workspace.Service, console *coach.Coach,
 	mat *materializer.Materializer, table *defaults.Table, defaultTZ *time.Location,
 	m *metrics.Metrics, log *slog.Logger, notify string) (*telegram.Inbound, *conversation.Intake, error) {
 	if chat != "" && chat != config.TelegramTransport {
@@ -489,20 +484,14 @@ func inboundTransport(chat string, tg config.Telegram,
 		return nil, nil, nil
 	}
 	st := ws.Store()
-	sender := telegram.New(tg.BotToken, tg.AllowedSenderID)
-	var intake *conversation.Intake
-	var dispatcher telegram.Dispatcher // left nil, not a nil *Intake
+	sender := telegram.New(tg.ServiceURL, tg.ServiceToken)
+	inbox := coach.Inbox{Coach: console, Out: sender}
 	if chat != "" {
 		tools := agent.New(st, mat, table, defaultTZ, m)
-		intake = conversation.NewIntake(conversation.New(client, tools, routing, st, table, personaPath, defaultTZ, sender))
-		dispatcher = intake
+		inbox.Next = conversation.New(client, tools, routing, st, table, personaPath, defaultTZ, sender)
 	}
-	// The resolver goes through the workspace so a tap still works on a day that
-	// has been closed.
-	in := telegram.NewInbound(tg.WebhookSecret, tg.AllowedSenderID, st, workspace.Resolver{Store: st, WS: ws}, sender, dispatcher, m, defaultTZ,
-		log.With("transport", telegram.Name))
-	in.SetConsole(console)
-	return in, intake, nil
+	in := telegram.NewInbound(tg.ServiceToken, st, console, m, log.With("transport", telegram.Name))
+	return in, conversation.NewIntake(st, inbox), nil
 }
 
 // pendingOverdue answers navi_pending_overdue at scrape time. NaN rather than

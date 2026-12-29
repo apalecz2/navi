@@ -555,10 +555,11 @@ func (s *Store) ImportDays(ctx context.Context, itemID string, days []ImportDay,
 }
 
 // MoveOccurrence re-dates a pending occurrence, for a flexible habit done on a
-// different day than the one it was drawn for.
+// different day than the one it was drawn for. The time it was drawn for stays
+// on the row, or the materializer would find that slot empty and fill it again.
 func (s *Store) MoveOccurrence(ctx context.Context, id string, at time.Time) error {
 	return s.wtx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE occurrences SET starts_at = ?, is_override = 1 WHERE id = ? AND status = 'pending'`, domain.FormatTime(at), id)
+		res, err := tx.ExecContext(ctx, `UPDATE occurrences SET original_starts_at = COALESCE(original_starts_at, starts_at), starts_at = ?, is_override = 1 WHERE id = ? AND status = 'pending'`, domain.FormatTime(at), id)
 		return affected(res, err)
 	})
 }

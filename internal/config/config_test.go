@@ -14,8 +14,10 @@ func TestLoad(t *testing.T) {
 	}{
 		"only a time zone is needed": {ok: func(c Config) bool { return !c.Companion && c.CalDAV.Username == "" }},
 		"no time zone":               {env: map[string]string{"DEFAULT_TZ": ""}, fail: "DEFAULT_TZ"},
-		"telegram without a token":   {env: map[string]string{"NOTIFY_TRANSPORT": "telegram"}, fail: "TELEGRAM_BOT_TOKEN"},
-		"telegram without a webhook": {env: map[string]string{"NOTIFY_TRANSPORT": "telegram", "TELEGRAM_BOT_TOKEN": "t", "ALLOWED_SENDER_ID": "1"}, ok: func(c Config) bool { return c.Telegram.WebhookSecret == "" }},
+		"telegram without a token":   {env: map[string]string{"NOTIFY_TRANSPORT": "telegram", "TELEGRAM_SERVICE_URL": "http://t"}, fail: "TELEGRAM_SERVICE_TOKEN"},
+		"telegram without a service": {env: map[string]string{"NOTIFY_TRANSPORT": "telegram", "TELEGRAM_SERVICE_TOKEN": "t"}, fail: "TELEGRAM_SERVICE_URL"},
+		"telegram needs no model":    {env: map[string]string{"NOTIFY_TRANSPORT": "telegram", "TELEGRAM_SERVICE_TOKEN": "t", "TELEGRAM_SERVICE_URL": "http://t/"}, ok: func(c Config) bool { return c.Telegram.ServiceURL == "http://t" }},
+		"chat needs a key":           {env: map[string]string{"CHAT_TRANSPORT": "telegram", "TELEGRAM_SERVICE_TOKEN": "t", "TELEGRAM_SERVICE_URL": "http://t"}, fail: "API_KEY"},
 		"calendar without password":  {env: map[string]string{"CALDAV_USERNAME": "me"}, fail: "CALDAV_PASSWORD"},
 		"calendar defaults to Apple": {env: map[string]string{"CALDAV_USERNAME": "me", "CALDAV_PASSWORD": "p"}, ok: func(c Config) bool {
 			return c.CalDAV.URL == "https://caldav.icloud.com/" && c.CalDAV.Calendar == "Navi"

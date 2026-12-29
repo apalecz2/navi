@@ -110,7 +110,10 @@ CREATE TABLE occurrences (
 
   -- added by migration 0008 (ALTER TABLE, so last): fingerprint of the context
   -- message_text was generated from; the copywriter's pass 2 compares against it
-  message_basis         TEXT
+  message_basis         TEXT,
+
+  -- added by migration 0009: the scheduled time of a row moved on its own
+  original_starts_at    TEXT
 );
 ```
 
@@ -144,7 +147,8 @@ CREATE TABLE conversations (
   transport     TEXT,
   external_id   TEXT,
   context_ref   TEXT,                    -- e.g. 'reconcile:2026-08-05'
-  created_at    TEXT NOT NULL
+  created_at    TEXT NOT NULL,
+  handled_at    TEXT                     -- migration 0010; NULL on an inbound message still waiting for the agent
 );
 ```
 

@@ -213,6 +213,10 @@ carrying no `reconciled_at` is invisible to it no matter how old, which is how
 "not by the clock passing midnight" is enforced structurally rather than by a
 guard someone has to remember.
 
+**Amended.** The check-in asks about everything since yesterday's local midnight,
+not today's. A 22:00 reminder comes after a 21:00 check-in, and with a range of
+one day no check-in ever asked about it, so it could never become `missed`.
+
 Two consequences that were not obvious from the decision as written:
 
 - **"Awaiting" is not a status, it is a query.** No column was added for it. A
@@ -521,6 +525,10 @@ sidecars, not components. Nothing in the fire path reads them, scraping is pull-
 based so a dead Prometheus cannot block the app, and if both die every reminder
 still fires. That is the same degradation rule as everything else here.
 
+**Update, 2026-12-23.** Both containers and navi's dashboards moved to the
+server-monitoring repository, which watches the whole host. The metrics and the
+reasoning above are unchanged.
+
 ---
 
 ## D-024: Goals are a first-class entity, not a third item kind
@@ -652,3 +660,27 @@ kept, and a sudden mass deletion stops the sync until it is accepted. Supersedes
 D-018's order and drops Google sync.
 
 **Forced by.** The calendars that already exist matter more than this program.
+
+---
+
+## D-031: Telegram runs in its own service
+
+**Decision.** Everything that speaks the Bot API lives in telegram-service, a
+separate repository and container. navi's `internal/transport/telegram` is a
+client: it sends with one `POST /messages`, and receives chat messages on
+`POST /internal/messages`. A button tap is resolved by the service calling
+`/api/occurrences/{id}/resolve` and `/snooze`, so there is still one state machine
+(D-014). Buttons whose meaning only navi knows, such as the evening list, are sent
+as opaque data. A tap on one goes to `POST /internal/buttons`, and the answer says
+what the message should show next.
+
+**Forced by.** Splitting messaging out so it can be deployed and reused on its
+own. navi no longer holds the bot token, which also closes a leak: a failed
+request's error carried the Bot API URL, token included, into the log.
+
+**Cost.** A second container in the fire path. If it is down nothing is delivered;
+the claim is released and retried exactly as for a Telegram outage. The service
+also calls `/api` directly over the container network, where there is no
+authentication, so that network has to stay private. Updates arrive only by webhook,
+so buttons need the tunnel; polling went with the old adapter. Typed commands are
+answered from the message queue, within about two seconds.

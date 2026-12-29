@@ -19,19 +19,16 @@ import (
 // *domain.ValidationError, so a rejection reads like the schedule ones the
 // escalation ladder already feeds back to a model.
 
-// localZone is the person's clock - kv.current_tz, then the deployment default -
-// resolved the same way resolveCreateZone and zoneFor resolve theirs, and the
-// same one the reconciler check-in and pause use. A goal's period dates are
-// local, so this is what turns "week" into concrete Monday-Sunday dates and
-// what the period-end pass measures "today" against.
-func (t *Tools) localZone(ctx context.Context) *time.Location {
-	zones := schedule.Zones{Fallback: t.defaultTZ}
-	if name, ok, err := t.store.CurrentTZ(ctx); err == nil && ok {
-		if loc, err := schedule.LoadLocation(name); err == nil {
-			zones.Device = loc
-		}
+// localZone is the person's clock, the same one the reconciler check-in and
+// pause use. A goal's period dates are local, so this is what turns "week" into
+// concrete Monday-Sunday dates and what the period-end pass measures "today"
+// against.
+func (t *Tools) localZone(ctx context.Context) (*time.Location, error) {
+	zones, err := schedule.LoadZones(ctx, t.store, t.defaultTZ)
+	if err != nil {
+		return nil, err
 	}
-	return zones.Local()
+	return zones.Local(), nil
 }
 
 func handleCreateGoal(ctx context.Context, t *Tools, raw json.RawMessage) (Result, error) {
@@ -41,7 +38,10 @@ func handleCreateGoal(ctx context.Context, t *Tools, raw json.RawMessage) (Resul
 	}
 
 	kind := domain.GoalPeriodKind(args.PeriodKind)
-	loc := t.localZone(ctx)
+	loc, err := t.localZone(ctx)
+	if err != nil {
+		return Result{}, err
+	}
 	now := time.Now()
 
 	// The target/item XOR. Item-linked needs a target of at least 1;
@@ -143,6 +143,10 @@ func handleUpdateGoal(ctx context.Context, t *Tools, raw json.RawMessage) (Resul
 		status = &s
 	}
 
+	loc, err := t.localZone(ctx)
+	if err != nil {
+		return Result{}, err
+	}
 	updated, err := t.store.UpdateGoal(ctx, args.GoalID, store.GoalPatch{
 		Title:       c.Title,
 		PeriodStart: c.PeriodStart,
@@ -154,7 +158,7 @@ func handleUpdateGoal(ctx context.Context, t *Tools, raw json.RawMessage) (Resul
 		return Result{}, wrapValidation(err)
 	}
 
-	prog, err := t.store.GoalProgressFor(ctx, updated, t.localZone(ctx))
+	prog, err := t.store.GoalProgressFor(ctx, updated, loc)
 	if err != nil {
 		return Result{}, err
 	}
@@ -170,7 +174,11 @@ func handleListGoals(ctx context.Context, t *Tools, raw json.RawMessage) (Result
 	if filter == "" {
 		filter = store.GoalFilterActive
 	}
-	goals, err := t.store.ListGoalProgress(ctx, filter, t.localZone(ctx))
+	loc, err := t.localZone(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	goals, err := t.store.ListGoalProgress(ctx, filter, loc)
 	if err != nil {
 		return Result{}, err
 	}
@@ -210,6 +218,10 @@ func handleLogGoalProgress(ctx context.Context, t *Tools, raw json.RawMessage) (
 			"goal %q tracks progress from its linked item automatically; log_goal_progress with a percent is only for freestanding goals", args.GoalID)
 	}
 
+	loc, err := t.localZone(ctx)
+	if err != nil {
+		return Result{}, err
+	}
 	upd, err := t.store.AppendGoalUpdate(ctx, domain.NewGoalUpdate{
 		GoalID:      args.GoalID,
 		Note:        args.Note,
@@ -220,7 +232,7 @@ func handleLogGoalProgress(ctx context.Context, t *Tools, raw json.RawMessage) (
 		return Result{}, wrapValidation(err)
 	}
 
-	prog, err := t.store.GoalProgressFor(ctx, goal, t.localZone(ctx))
+	prog, err := t.store.GoalProgressFor(ctx, goal, loc)
 	if err != nil {
 		return Result{}, err
 	}

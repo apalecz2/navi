@@ -54,15 +54,6 @@ type Store interface {
 	// CurrentTZ is read once per snooze, before the transaction opens, so the
 	// delta resolves against the zone the device is actually in (C6).
 	CurrentTZ(ctx context.Context) (string, bool, error)
-
-	// The three pause writes (I6). Item-scoped pausing re-materializes inside
-	// its own transaction, so it takes the same rematerialize callback
-	// UpdateItemAndMaterialize does; the global pair writes one kv row each and
-	// leaves the re-plan to the handler, which is where the materializer is.
-	PauseItemAndMaterialize(ctx context.Context, id string, until *time.Time, now time.Time,
-		rematerialize func(domain.Item, []domain.Occurrence) (store.Plan, error)) (domain.Item, store.Applied, error)
-	SetGlobalPauseUntil(ctx context.Context, until time.Time) error
-	ClearGlobalPause(ctx context.Context) error
 }
 
 // Mounter registers a group of routes on the mux. *web.App is the one
@@ -111,14 +102,11 @@ type Server struct {
 // whole configuration, so a handler cannot reach a credential it has no
 // business with.
 //
-// chatWebhook is the conversational transport's own inbound handler —
-// *telegram.Inbound today, mounted the same way m.Handler() is: the package
-// that owns a wire format hands this one a ready http.Handler rather than
-// this package importing telegram's internals. nil means CHAT_TRANSPORT
-// names nothing (still the default outside P1 testing), in which case the
-// route is never registered and a POST to it 404s from the mux itself rather
-// than reaching a handler with nothing configured to verify against.
-func New(cfg config.HTTP, log *slog.Logger, h *health.Registry, m *metrics.Metrics, st Store, mat *materializer.Materializer, claimFloor time.Time, defaultTZ *time.Location, chatWebhook http.Handler, stats Stats, app Mounter, extra ...Mounter) *http.Server {
+// chatInbound is the messaging transport's inbound half, *telegram.Inbound today.
+// The package that owns a wire format mounts its own routes, rather than this
+// package importing telegram's internals. nil means nothing listens, in which
+// case the routes are never registered.
+func New(cfg config.HTTP, log *slog.Logger, h *health.Registry, m *metrics.Metrics, st Store, mat *materializer.Materializer, claimFloor time.Time, defaultTZ *time.Location, chatInbound Mounter, stats Stats, app Mounter, extra ...Mounter) *http.Server {
 	s := &Server{
 		log: log, health: h, metrics: m, store: st, mat: mat,
 		claimFloor: claimFloor, defaultTZ: defaultTZ, stats: stats,
@@ -177,20 +165,18 @@ func New(cfg config.HTTP, log *slog.Logger, h *health.Registry, m *metrics.Metri
 	// patterns in detail and has no reason to leave the host.
 	mux.Handle("GET /metrics", m.Handler())
 
-	if chatWebhook != nil {
-		// Authenticated by its own shared secret (D8), not by Cloudflare
-		// Access — Telegram has no session to put behind it.
-		mux.Handle("POST /webhook/telegram", chatWebhook)
+	if chatInbound != nil {
+		// Called by telegram-service over the container network with a bearer
+		// token. Deliberately outside every path the tunnel ingress publishes.
+		chatInbound.Mount(mux)
 	}
 
-	// Access authenticates the browser with a cookie, so a page on another site
-	// could otherwise make it act. Requests that are not from a browser carry
-	// neither header this reads and pass through.
-	guard := http.NewCrossOriginProtection()
-
 	return &http.Server{
-		Addr:    cfg.Addr,
-		Handler: recoverPanic(log)(logRequests(log)(guard.Handler(mux))),
+		Addr: cfg.Addr,
+		// The cross-origin check is what stops another website from making the
+		// browser act: the Access cookie says who is asking, not which page did.
+		// Requests with no browser headers pass untouched.
+		Handler: recoverPanic(log)(logRequests(log)(http.NewCrossOriginProtection().Handler(mux))),
 
 		// A read header timeout is the one timeout that is always right to set:
 		// without it a stalled client holds a connection open indefinitely.

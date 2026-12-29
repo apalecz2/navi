@@ -166,7 +166,7 @@ func (a Applied) Changed() bool { return a.Deleted > 0 || a.Inserted > 0 }
 
 // MaterializeItem re-materializes one item inside a single transaction.
 //
-// plan runs inside that transaction, against the item's future rows as they are
+// plan runs inside that transaction, against the item's recent and future rows as they are
 // at that moment. That ordering is the point: expansion decides what to keep by
 // looking at what exists, and a read taken before the transaction opened can be
 // stale by the time the writes land — the nightly run and P1's synchronous
@@ -195,6 +195,10 @@ func (s *Store) MaterializeItem(
 	return applied, nil
 }
 
+// planLookback is how far behind now the planner sees: the longest fuzzy period,
+// a month, plus a day for the zone the period starts in.
+const planLookback = 32 * 24 * time.Hour
+
 // materializeTx is the body, separated from the transaction that wraps it so
 // that P1 can write an item and re-materialize it in one transaction by calling
 // this alongside the item write. Nothing outside this package ever holds the
@@ -207,20 +211,26 @@ func (s *Store) materializeTx(
 	plan func(existing []domain.Occurrence) (Plan, error),
 ) (Applied, error) {
 	nowText := domain.FormatTime(now)
+	since := domain.FormatTime(now.Add(-planLookback))
 
-	rows, err := q.ListFutureOccurrencesForItem(ctx, sqlc.ListFutureOccurrencesForItemParams{
-		ItemID:   item.ID,
-		StartsAt: nowText,
+	rows, err := q.ListOccurrencesToPlan(ctx, sqlc.ListOccurrencesToPlanParams{
+		ItemID:           item.ID,
+		StartsAt:         since,
+		OriginalStartsAt: &since,
 	})
 	if err != nil {
-		return Applied{}, fmt.Errorf("store: list future occurrences: %w", err)
+		return Applied{}, fmt.Errorf("store: list occurrences to plan: %w", err)
 	}
 
+	future := 0
 	existing := make([]domain.Occurrence, 0, len(rows))
 	for _, row := range rows {
 		occ, err := toDomainOccurrence(row)
 		if err != nil {
-			return Applied{}, fmt.Errorf("store: list future occurrences: %w", err)
+			return Applied{}, fmt.Errorf("store: list occurrences to plan: %w", err)
+		}
+		if occ.StartsAt.After(now) {
+			future++
 		}
 		existing = append(existing, occ)
 	}
@@ -258,7 +268,7 @@ func (s *Store) materializeTx(
 		applied.Inserted++
 	}
 
-	applied.Kept = len(existing) - applied.Deleted
+	applied.Kept = future - applied.Deleted
 	return applied, nil
 }
 

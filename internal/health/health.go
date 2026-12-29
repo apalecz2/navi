@@ -40,6 +40,7 @@ type Registry struct {
 
 type loop struct {
 	interval time.Duration
+	maxTick  time.Duration
 	lastTick time.Time // zero means never
 	ticks    uint64
 }
@@ -53,16 +54,18 @@ func New() *Registry {
 }
 
 // Register declares a loop and the interval it is expected to tick at.
-// Registering the same name twice overwrites the interval and keeps the history.
-func (r *Registry) Register(name string, interval time.Duration) {
+// maxTick is how long one tick may take beyond the ordinary allowance, for a loop
+// that waits on a model; zero for every other. Registering the same name twice
+// overwrites both and keeps the history.
+func (r *Registry) Register(name string, interval, maxTick time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	if existing, ok := r.loops[name]; ok {
-		existing.interval = interval
+		existing.interval, existing.maxTick = interval, maxTick
 		return
 	}
-	r.loops[name] = &loop{interval: interval}
+	r.loops[name] = &loop{interval: interval, maxTick: maxTick}
 	r.order = append(r.order, name)
 }
 
@@ -115,7 +118,7 @@ func (r *Registry) Snapshot() Snapshot {
 	for _, name := range r.order {
 		l := r.loops[name]
 		healthy := !l.lastTick.IsZero() &&
-			now.Sub(l.lastTick) <= staleIntervals*l.interval+staleGrace
+			now.Sub(l.lastTick) <= staleIntervals*l.interval+l.maxTick+staleGrace
 		if !healthy {
 			snap.Healthy = false
 		}

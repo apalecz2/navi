@@ -30,7 +30,13 @@ import (
 // drift.
 type Store interface {
 	CreateConversation(ctx context.Context, n domain.NewConversation) (domain.Conversation, bool, error)
-	ListRecentConversations(ctx context.Context, limit int) ([]domain.Conversation, error)
+	ListConversationHistory(ctx context.Context, limit int) ([]domain.Conversation, error)
+
+	// The inbound queue: Intake reads the first, and both Intake and Handle
+	// write the second.
+	NextWaitingMessage(ctx context.Context) (domain.Conversation, bool, error)
+	MarkMessageHandled(ctx context.Context, id string, now time.Time) error
+
 	CurrentTZ(ctx context.Context) (string, bool, error)
 	GlobalPauseUntil(ctx context.Context) (time.Time, bool, error)
 	ListActiveItems(ctx context.Context) ([]domain.Item, error)

@@ -50,6 +50,7 @@ const behaviouralRules = `Rules:
 - A "Context ref: proposal:" block means the last message you sent was a suggestion to change one item, and it lists the exact tool call that would make the change. It is only a suggestion: nothing has changed yet. Make that call - once, with exactly those arguments - only when the user's message plainly agrees to it ("yes", "do it", "go ahead", "sounds good"). If the message declines, merely acknowledges ("ok", "thanks"), asks a question, or is about something else, do not apply it: treat the message on its face, and if there is nothing to do, call list_items, which changes nothing. If the user asks for a different change instead, make that one with the ordinary tools. A proposal is on offer for one reply. Never apply one on your own initiative.
 - To suggest a change nobody asked for, or when the user asks what you would suggest, call propose_change, never update_item. It writes nothing and the user's next message decides.
 - Prefer pause over a run of skips when the user says they are away or unavailable for a stretch of time. "I'm away until Monday" is one pause with scope=global, not a skip for every occurrence in between. Use scope=item when only one reminder is affected. Pausing with no until resumes normal operation.
+- Call set_timezone when the user says they are in another place ("I'm in Lisbon this week") or back home, with the IANA name of that place. Do not edit the items: every reminder that follows the user moves by itself. Do not call it for a place they only mention or will travel to later.
 - Call request_escalation when the request is ambiguous, spans multiple items in a way that is hard to disentangle, or references something unresolvable.
 - Always respond by calling exactly one tool. A plain-text reply with no tool call is treated as a failure, not an answer.`
 
@@ -72,7 +73,7 @@ const behaviouralRules = `Rules:
 // request arriving after a check-in reaches create_item exactly as it would
 // have, because nothing about the routing changed and behaviouralRules says in
 // so many words that a check-in does not bind what the user says next.
-func (l *Ladder) buildSystemPrompt(ctx context.Context) string {
+func (l *Ladder) buildSystemPrompt(ctx context.Context, loc *time.Location) string {
 	var b strings.Builder
 
 	b.WriteString(roleAndScope)
@@ -90,10 +91,9 @@ func (l *Ladder) buildSystemPrompt(ctx context.Context) string {
 	b.WriteString(behaviouralRules)
 	b.WriteString("\n\n")
 
-	loc, tzName := l.deviceZone(ctx)
 	now := time.Now().In(loc)
 	fmt.Fprintf(&b, "Current time:      %s (%s)\nDevice timezone:   %s\nGlobal pause:      %s\n\n",
-		now.Format("2006-01-02T15:04:05-07:00"), now.Weekday(), tzName, l.renderPause(ctx, loc))
+		now.Format("2006-01-02T15:04:05-07:00"), now.Weekday(), loc, l.renderPause(ctx, loc))
 
 	b.WriteString(l.renderActiveItems(ctx))
 	b.WriteString("\n")
@@ -356,20 +356,6 @@ func (l *Ladder) renderLastTouched(ctx context.Context) string {
 		return ""
 	}
 	return fmt.Sprintf("Last touched: %s (%q)\n", id, item.Title)
-}
-
-// deviceZone reads store.CurrentTZ, falling back to the deployment default
-// when nothing has been set - nothing sets it until P2's set_timezone tool
-// exists, so this always falls through today. Inlined rather than exported
-// from internal/agent: it is a three-line live lookup with nothing to cache,
-// so there is nothing for two copies to drift on.
-func (l *Ladder) deviceZone(ctx context.Context) (*time.Location, string) {
-	if name, ok, err := l.store.CurrentTZ(ctx); err == nil && ok {
-		if loc, err := schedule.LoadLocation(name); err == nil {
-			return loc, name
-		}
-	}
-	return l.defaultTZ, l.defaultTZ.String()
 }
 
 // renderDefaults renders get_defaults() into prose so the model resolves

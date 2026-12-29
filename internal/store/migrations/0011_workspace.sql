@@ -1,4 +1,4 @@
--- 0009_workspace: the object tree and everything the workspace hangs on it
+-- 0011_workspace: the object tree and everything the workspace hangs on it
 -- (docs/12-workspace-plan.md).
 --
 -- Statements are split on a semicolon at the end of a line, so nothing here may

@@ -17,7 +17,6 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -180,24 +179,6 @@ func (t *Table) Validate() error {
 // WindowDefault is the key of the window applied when a schedule names none.
 const WindowDefault = "default"
 
-// LookupFrequency returns the frequency row for a phrase, matched
-// case-insensitively after trimming, and whether one exists.
-//
-// Unused this session: the model resolves phrasing, and the validator only ever
-// sees the resolved shape. It exists because the phrase table is half of what
-// D-016 promised, and P1 renders and consults it from here rather than from a
-// second copy in a prompt string.
-func (t *Table) LookupFrequency(phrase string) (Frequency, bool) {
-	f, ok := t.Frequency[normalize(phrase)]
-	return f, ok
-}
-
-// NamedWindow returns the window for a phrase such as "morning".
-func (t *Table) NamedWindow(phrase string) (Window, bool) {
-	w, ok := t.Windows[normalize(phrase)]
-	return w, ok
-}
-
 // DefaultWindow is the window a schedule gets when it names none.
 func (t *Table) DefaultWindow() Window { return t.Windows[WindowDefault] }
 
@@ -222,5 +203,3 @@ func (t *Table) Summary() string {
 	return fmt.Sprintf("%d phrases, %d windows, default %s",
 		len(t.Frequency), len(t.Windows), t.DefaultWindow())
 }
-
-func normalize(s string) string { return strings.ToLower(strings.TrimSpace(s)) }

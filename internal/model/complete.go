@@ -63,7 +63,7 @@ func (c *Client) Complete(ctx context.Context, req Request) (Result, error) {
 	}
 	defer resp.Body.Close()
 
-	data, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
 		rErr := &Error{Kind: KindUnavailable, Task: req.Task, Tier: req.Tier, Model: tier.Model,
 			Err: fmt.Errorf("read response: %w", err)}
@@ -72,35 +72,39 @@ func (c *Client) Complete(ctx context.Context, req Request) (Result, error) {
 	}
 
 	var wireResp chatResponse
-	if err := json.Unmarshal(data, &wireResp); err != nil {
+	decodeErr := json.Unmarshal(data, &wireResp)
+	if decodeErr != nil {
 		// A body that fails to decode is exactly the case apiErr/emptyErr
 		// below can't extract anything useful from — the raw bytes are the
 		// only diagnostic left, so they travel in the error (and therefore
 		// into llm_calls.error) rather than being read once and discarded.
 		// Bounded so one oversized body doesn't blow up a log line or a
 		// column.
-		mErr := &Error{Kind: KindMalformed, Task: req.Task, Tier: req.Tier, Model: tier.Model,
-			Err: fmt.Errorf("decode response (status %d): %w; body: %s", resp.StatusCode, err, truncateBody(data))}
-		c.record(ctx, req, tier.Model, nil, mErr, start)
-		return Result{}, mErr
+		decodeErr = fmt.Errorf("decode response (status %d): %w; body: %s", resp.StatusCode, decodeErr, truncateBody(data))
+	}
+	// The status is read before the decode failure is: a proxy's 502 is an HTML
+	// page, and what it means is "try again", not "the model answered badly".
+	statusErr := decodeErr
+	if statusErr == nil {
+		statusErr = apiErr(wireResp, resp.StatusCode)
 	}
 
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests:
 		rlErr := &Error{Kind: KindRateLimited, Task: req.Task, Tier: req.Tier, Model: tier.Model,
-			Err: apiErr(wireResp, resp.StatusCode)}
+			Err: statusErr}
 		c.record(ctx, req, tier.Model, nil, rlErr, start)
 		return Result{}, rlErr
 
 	case resp.StatusCode >= 500:
 		uErr := &Error{Kind: KindUnavailable, Task: req.Task, Tier: req.Tier, Model: tier.Model,
-			Err: apiErr(wireResp, resp.StatusCode)}
+			Err: statusErr}
 		c.record(ctx, req, tier.Model, nil, uErr, start)
 		return Result{}, uErr
 
-	case resp.StatusCode < 200 || resp.StatusCode >= 300:
+	case decodeErr != nil || resp.StatusCode < 200 || resp.StatusCode >= 300:
 		mErr := &Error{Kind: KindMalformed, Task: req.Task, Tier: req.Tier, Model: tier.Model,
-			Err: apiErr(wireResp, resp.StatusCode)}
+			Err: statusErr}
 		c.record(ctx, req, tier.Model, nil, mErr, start)
 		return Result{}, mErr
 	}
@@ -208,6 +212,10 @@ func emptyErr(resp chatResponse) error {
 func isRefusal(finishReason string) bool {
 	return finishReason == "content_filter"
 }
+
+// maxResponseBytes bounds how much of a response is read. A completion is a few
+// kilobytes; anything near this is not one.
+const maxResponseBytes = 8 << 20
 
 // truncateBody bounds how much of a raw, undecodable response body an error
 // carries — enough to diagnose a wire-format surprise (an unexpected array,

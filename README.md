@@ -37,9 +37,10 @@ from before.
 
 | To get | Set |
 |---|---|
-| Messages on your phone | `NOTIFY_TRANSPORT=telegram`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_SENDER_ID` |
+| Messages on your phone | `NOTIFY_TRANSPORT=telegram`, `TELEGRAM_SERVICE_TOKEN`, and [telegram-service](https://github.com/apalecz2/telegram-service) running beside it |
 | Apple Calendar | `CALDAV_USERNAME` (Apple ID), `CALDAV_PASSWORD` (app-specific), and a calendar named Navi |
 | Claude on the web and phone | `PUBLIC_URL`, then Settings in the app shows what to paste |
+| Metrics and alerts | nothing here: [server-monitoring](https://github.com/apalecz2/server-monitoring) reads `/metrics` |
 | The old chat companion | `COMPANION=on` and a model key |
 
 ## Work on it

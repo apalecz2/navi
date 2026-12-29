@@ -439,3 +439,13 @@ func (s *Store) DismissConflict(ctx context.Context, id string) error {
 		return affected(tx.ExecContext(ctx, `UPDATE sync_conflicts SET seen = 1 WHERE id = ?`, id))
 	})
 }
+
+// LastCategoryFor returns the category an object's time was last filed under.
+func (s *Store) LastCategoryFor(ctx context.Context, objectID string) (*string, error) {
+	var id *string
+	err := s.reader.QueryRowContext(ctx, `SELECT category_id FROM time_entries WHERE object_id = ? AND category_id IS NOT NULL ORDER BY started_at DESC LIMIT 1`, objectID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return id, err
+}

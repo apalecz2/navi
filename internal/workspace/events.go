@@ -1,0 +1,343 @@
+package workspace
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/teambition/rrule-go"
+
+	"github.com/aidenpaleczny/navi/internal/domain"
+	"github.com/aidenpaleczny/navi/internal/store"
+)
+
+// EventInput creates or changes a calendar event. Times are local wall time;
+// for an all-day event only the dates are read, and the end is the last day.
+type EventInput struct {
+	Title         *string `json:"title"`
+	CalendarID    *string `json:"calendar_id"`
+	Start         *string `json:"start"`
+	End           *string `json:"end"`
+	AllDay        *bool   `json:"all_day"`
+	RRule         *string `json:"rrule"`
+	Location      *string `json:"location"`
+	Notes         *string `json:"notes"`
+	RemindMinutes *int    `json:"remind_minutes"` // negative clears it
+	TaskID        *string `json:"task_id"`
+}
+
+// Instance is one appearance of an event. Date and EndDate (inclusive) are set
+// for all-day events, whose instants mean nothing outside their own zone.
+type Instance struct {
+	EventID       string  `json:"event_id"`
+	CalendarID    string  `json:"calendar_id"`
+	Title         string  `json:"title"`
+	StartsAt      string  `json:"starts_at"`
+	EndsAt        string  `json:"ends_at"`
+	AllDay        bool    `json:"all_day"`
+	Date          string  `json:"date,omitempty"`
+	EndDate       string  `json:"end_date,omitempty"`
+	Location      string  `json:"location"`
+	Notes         string  `json:"notes"`
+	Repeats       bool    `json:"repeats"`
+	OriginalStart string  `json:"original_start"`
+	ReadOnly      bool    `json:"read_only"`
+	TaskID        *string `json:"task_id"`
+	RemindMinutes *int    `json:"remind_minutes"`
+}
+
+// Expand returns the appearances of events in [from, to), in order.
+func Expand(events []store.Event, from, to time.Time) []Instance {
+	out := []Instance{}
+	for _, e := range events {
+		start, err := domain.ParseTime(e.StartsAt)
+		if err != nil {
+			continue
+		}
+		end, err := domain.ParseTime(e.EndsAt)
+		if err != nil {
+			continue
+		}
+		loc, err := time.LoadLocation(e.TZ)
+		if err != nil {
+			loc = time.UTC
+		}
+		add := func(orig, a, b time.Time, title, location, notes string) {
+			if !a.Before(to) || !b.After(from) && !(a.Equal(b) && !a.Before(from)) {
+				return
+			}
+			in := Instance{EventID: e.ID, CalendarID: e.CalendarID, Title: title, StartsAt: domain.FormatTime(a), EndsAt: domain.FormatTime(b),
+				AllDay: e.AllDay, Location: location, Notes: notes, Repeats: e.RRule != "", OriginalStart: domain.FormatTime(orig),
+				ReadOnly: e.ReadOnly, TaskID: e.TaskID, RemindMinutes: e.RemindMinutes}
+			if e.AllDay {
+				in.Date = a.In(loc).Format(domain.DateLayout)
+				in.EndDate = b.In(loc).Add(-time.Second).Format(domain.DateLayout)
+			}
+			out = append(out, in)
+		}
+		if e.RRule == "" {
+			add(start, start, end, e.Title, e.Location, e.Notes)
+			continue
+		}
+		moved := map[string]bool{}
+		for _, o := range e.Overrides {
+			moved[o.OriginalStart] = true
+			a, errA := domain.ParseTime(o.StartsAt)
+			b, errB := domain.ParseTime(o.EndsAt)
+			orig, errO := domain.ParseTime(o.OriginalStart)
+			if errA == nil && errB == nil && errO == nil {
+				add(orig, a, b, o.Title, o.Location, o.Notes)
+			}
+		}
+		for _, x := range e.Exdates {
+			moved[x] = true
+		}
+		opt, err := rrule.StrToROptionInLocation(e.RRule, loc)
+		if err != nil {
+			continue
+		}
+		opt.Dtstart = start.In(loc)
+		rule, err := rrule.NewRRule(*opt)
+		if err != nil {
+			continue
+		}
+		// Lengths are kept in wall time for all-day events, so a day across a
+		// clock change is still a day.
+		length := end.Sub(start)
+		days := int(end.In(loc).Sub(start.In(loc)).Hours()/24 + 0.5)
+		for _, a := range rule.Between(from.Add(-length-26*time.Hour), to, true) {
+			if moved[domain.FormatTime(a)] {
+				continue
+			}
+			b := a.Add(length)
+			if e.AllDay {
+				b = a.AddDate(0, 0, days)
+			}
+			add(a, a, b, e.Title, e.Location, e.Notes)
+		}
+	}
+	slices.SortFunc(out, func(a, b Instance) int {
+		return cmp.Or(cmp.Compare(a.StartsAt, b.StartsAt), cmp.Compare(a.EventID, b.EventID))
+	})
+	return out
+}
+
+// Events returns the appearances on local dates from..to inclusive.
+func (s *Service) Events(ctx context.Context, from, to string) ([]Instance, error) {
+	a, b, err := dayRange(from, to, s.Zone(ctx))
+	if err != nil {
+		return nil, err
+	}
+	// A day either side: an all-day event is stored at its own zone's midnight.
+	evs, err := s.st.EventsTouching(ctx, a.AddDate(0, 0, -1), b.AddDate(0, 0, 1))
+	if err != nil {
+		return nil, err
+	}
+	out := slices.DeleteFunc(Expand(evs, a.AddDate(0, 0, -1), b.AddDate(0, 0, 1)), func(i Instance) bool {
+		if i.AllDay {
+			return i.Date > to || i.EndDate < from
+		}
+		return i.StartsAt >= domain.FormatTime(b) || i.EndsAt <= domain.FormatTime(a) && i.StartsAt < domain.FormatTime(a)
+	})
+	return out, nil
+}
+
+func (s *Service) applyEvent(ctx context.Context, e *store.Event, in EventInput) error {
+	loc := s.Zone(ctx)
+	if e.TZ == "" {
+		e.TZ = loc.String()
+	} else if l, err := time.LoadLocation(e.TZ); err == nil {
+		loc = l
+	}
+	var err error
+	if in.Title != nil {
+		if e.Title, err = cleanTitle(*in.Title); err != nil {
+			return err
+		}
+	}
+	if in.AllDay != nil {
+		e.AllDay = *in.AllDay
+	}
+	if in.Start != nil {
+		start, err := eventTime("start", *in.Start, e.AllDay, loc, 0)
+		if err != nil {
+			return err
+		}
+		length := time.Hour
+		if e.AllDay {
+			length = 24 * time.Hour
+		}
+		if e.StartsAt != "" {
+			a, _ := domain.ParseTime(e.StartsAt)
+			b, _ := domain.ParseTime(e.EndsAt)
+			length = b.Sub(a)
+		}
+		if e.RRule != "" && domain.FormatTime(start) != e.StartsAt {
+			// Moving the anchor moves every repeat, so exceptions named by their
+			// old start no longer name anything.
+			e.Exdates, e.Overrides = nil, nil
+		}
+		e.StartsAt, e.EndsAt = domain.FormatTime(start), domain.FormatTime(start.Add(length))
+	}
+	if in.End != nil {
+		end, err := eventTime("end", *in.End, e.AllDay, loc, 1)
+		if err != nil {
+			return err
+		}
+		e.EndsAt = domain.FormatTime(end)
+	}
+	if e.StartsAt == "" {
+		return domain.Invalid("start_required", "start", "an event needs a start")
+	}
+	if e.EndsAt < e.StartsAt || e.AllDay && e.EndsAt == e.StartsAt {
+		return domain.Invalid("event_order", "end", "an event cannot end before it starts")
+	}
+	if in.RRule != nil {
+		if *in.RRule != "" {
+			if _, err := rrule.StrToROption(*in.RRule); err != nil {
+				return domain.Invalid("rrule_valid", "rrule", "that repeat rule is not valid")
+			}
+		}
+		if e.RRule != *in.RRule {
+			e.RRule, e.Exdates, e.Overrides = strings.TrimPrefix(*in.RRule, "RRULE:"), nil, nil
+		}
+	}
+	if in.Location != nil {
+		e.Location = *in.Location
+	}
+	if in.Notes != nil {
+		e.Notes = *in.Notes
+	}
+	if in.RemindMinutes != nil {
+		if e.RemindMinutes = in.RemindMinutes; *in.RemindMinutes < 0 {
+			e.RemindMinutes = nil
+		}
+	}
+	if in.TaskID != nil {
+		if e.TaskID = in.TaskID; *in.TaskID == "" {
+			e.TaskID = nil
+		}
+	}
+	return nil
+}
+
+func eventTime(field, v string, allDay bool, loc *time.Location, endOffset int) (time.Time, error) {
+	if allDay {
+		if len(v) > 10 {
+			v = v[:10]
+		}
+		t, err := parseDay(field, v, loc)
+		return t.AddDate(0, 0, endOffset), err
+	}
+	if len(v) == 10 {
+		return time.Time{}, domain.Invalid("time_required", field, "%s needs a time, or make the event all-day", field)
+	}
+	return parseInstant(field, v, loc)
+}
+
+// CreateEvent adds an event to the writable calendar.
+func (s *Service) CreateEvent(ctx context.Context, in EventInput) (store.Event, error) {
+	cals, err := s.st.ListCalendars(ctx)
+	if err != nil {
+		return store.Event{}, err
+	}
+	e := store.Event{Dirty: true}
+	for _, c := range cals {
+		if c.Writable && (e.CalendarID == "" || in.CalendarID != nil && *in.CalendarID == c.ID) {
+			e.CalendarID = c.ID
+		}
+	}
+	if in.Title == nil {
+		in.Title = new(string)
+	}
+	if err := s.applyEvent(ctx, &e, in); err != nil {
+		return e, err
+	}
+	e, err = s.st.PutEvent(ctx, e)
+	s.eventChanged(err)
+	return e, err
+}
+
+func (s *Service) eventChanged(err error) {
+	if err == nil && s.OnEventChange != nil {
+		s.OnEventChange()
+	}
+}
+
+func (s *Service) editable(ctx context.Context, id string) (store.Event, error) {
+	e, err := s.st.GetEvent(ctx, id)
+	if err == nil && e.ReadOnly {
+		err = domain.Invalid("event_read_only", "", "this event can only be changed in the calendar it came from")
+	}
+	return e, err
+}
+
+// UpdateEvent changes an event. With original set, only that repeat changes.
+func (s *Service) UpdateEvent(ctx context.Context, id, original string, in EventInput) (store.Event, error) {
+	e, err := s.editable(ctx, id)
+	if err != nil {
+		return e, err
+	}
+	if original == "" || e.RRule == "" {
+		if err := s.applyEvent(ctx, &e, in); err != nil {
+			return e, err
+		}
+	} else {
+		orig, err := parseInstant("original_start", original, time.UTC)
+		if err != nil {
+			return e, err
+		}
+		a, _ := domain.ParseTime(e.StartsAt)
+		b, _ := domain.ParseTime(e.EndsAt)
+		one := e
+		one.RRule, one.Exdates, one.Overrides = "", nil, nil
+		one.StartsAt, one.EndsAt = domain.FormatTime(orig), domain.FormatTime(orig.Add(b.Sub(a)))
+		key := domain.FormatTime(orig)
+		if i := slices.IndexFunc(e.Overrides, func(o store.EventOverride) bool { return o.OriginalStart == key }); i >= 0 {
+			o := e.Overrides[i]
+			one.Title, one.StartsAt, one.EndsAt, one.Location, one.Notes = o.Title, o.StartsAt, o.EndsAt, o.Location, o.Notes
+			e.Overrides = slices.Delete(e.Overrides, i, i+1)
+		}
+		in.RRule, in.AllDay = nil, nil
+		if err := s.applyEvent(ctx, &one, in); err != nil {
+			return e, err
+		}
+		e.Overrides = append(e.Overrides, store.EventOverride{OriginalStart: key, Title: one.Title, StartsAt: one.StartsAt, EndsAt: one.EndsAt, Location: one.Location, Notes: one.Notes})
+	}
+	e.Dirty = true
+	e, err = s.st.PutEvent(ctx, e)
+	s.eventChanged(err)
+	return e, err
+}
+
+// DeleteEvent removes an event, or one repeat of it. The row stays as a marker
+// until the other calendar has heard.
+func (s *Service) DeleteEvent(ctx context.Context, id, original string) error {
+	e, err := s.editable(ctx, id)
+	if err != nil {
+		return err
+	}
+	if original != "" && e.RRule != "" {
+		orig, err := parseInstant("original_start", original, time.UTC)
+		if err != nil {
+			return err
+		}
+		key := domain.FormatTime(orig)
+		e.Overrides = slices.DeleteFunc(e.Overrides, func(o store.EventOverride) bool { return o.OriginalStart == key })
+		e.Exdates = append(e.Exdates, key)
+	} else if e.Href == nil {
+		// Never sent anywhere, so there is nobody to tell.
+		err := s.st.PurgeEvent(ctx, id)
+		s.eventChanged(err)
+		return err
+	} else {
+		now := domain.FormatTime(s.Now())
+		e.DeletedAt = &now
+	}
+	e.Dirty = true
+	_, err = s.st.PutEvent(ctx, e)
+	s.eventChanged(err)
+	return err
+}

@@ -89,3 +89,28 @@ test.describe('phone', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   })
 })
+
+test('days move only on a clear swipe across, and come to rest on a whole one', async ({ page }) => {
+  await page.goto('/calendar?cal=week')
+  const grid = page.locator('.calgrid')
+  const at = () => grid.evaluate((e) => ({ x: e.scrollLeft, y: e.scrollTop, col: parseFloat(getComputedStyle(e).getPropertyValue('--col')) }))
+  await expect.poll(async () => (await at()).x).toBeGreaterThan(0)
+  const box = (await grid.boundingBox())!
+  await page.mouse.move(box.x + 400, box.y + 300)
+  const push = async (dx: number, dy: number, n: number) => { for (let i = 0; i < n; i++) await page.mouse.wheel(dx, dy) }
+  const was = await at()
+  // Down the hours with the drift a hand has, then a sideways nudge.
+  await push(6, 14, 10)
+  await page.waitForTimeout(300)
+  await push(8, 1, 4)
+  await page.waitForTimeout(700)
+  let now = await at()
+  expect(now.x).toBe(was.x)
+  expect(now.y).toBeGreaterThan(was.y + 100)
+  // Meant: a bit past the first day is enough to land on the next.
+  await push(30, 2, Math.ceil((was.col * 0.45) / 30) + 1)
+  await expect.poll(async () => Math.abs((await at()).x - was.x - was.col)).toBeLessThan(2)
+  await page.waitForTimeout(700)
+  now = await at()
+  expect(Math.abs(now.x - was.x - was.col)).toBeLessThan(2)
+})

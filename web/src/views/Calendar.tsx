@@ -62,6 +62,50 @@ export function layout(events: Instance[], days: string[], tz: string): Box[] {
 
 type Drag = { kind: 'new' | 'move' | 'end'; day: string; a: number; b: number; grab: number; ev?: Instance; moved: boolean }
 
+/** Sideways only when it is meant: a trackpad drifts while scrolling the hours,
+ *  so a swipe has to go clearly across before the days move, and then it comes to
+ *  rest on a whole one. A wheel with notches is left to the browser. */
+function useSwipe(box: React.RefObject<HTMLDivElement | null>, col: number) {
+  useEffect(() => {
+    const b = box.current
+    if (!b || !col) return
+    let mode: '' | 'own' | 'up' | 'across' | 'rest' = '', x = 0, y = 0, way = 0, prev = 0
+    let idle: ReturnType<typeof setTimeout>, back: ReturnType<typeof setTimeout>
+    const settle = () => {
+      const at = b.scrollLeft / col, i = Math.floor(at + 0.01), part = at - i
+      // A quarter of a day in the direction of travel is enough to go on to the next.
+      const to = part < 0.02 ? i : way > 0 ? (part > 0.25 ? i + 1 : i) : part < 0.75 ? i : i + 1
+      b.scrollTo({ left: to * col, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+      clearTimeout(back)
+      back = setTimeout(() => { b.style.scrollSnapType = '' }, 500)
+    }
+    const wheel = (e: WheelEvent) => {
+      if (e.ctrlKey) return
+      clearTimeout(idle)
+      if (!mode && (e.deltaMode || (!e.deltaX && Math.abs(e.deltaY) >= 50))) mode = 'own'
+      idle = setTimeout(() => { if (mode === 'across') settle(); mode = ''; x = y = 0 }, 110)
+      if (mode === 'own') return
+      e.preventDefault()
+      const dx = e.deltaX, dy = e.deltaY
+      x += dx; y += dy
+      if (!mode && Math.abs(x) > 45 && Math.abs(x) > 2 * Math.abs(y)) mode = 'across'
+      else if (!mode && Math.abs(y) > 12 && Math.abs(y) > Math.abs(x)) mode = 'up'
+      // The last of the glide is not waited for; a fresh push starts it again.
+      if (mode === 'rest' && Math.abs(dx) > prev + 8) mode = 'across'
+      if (mode === 'across') {
+        clearTimeout(back)
+        b.style.scrollSnapType = 'none'
+        way = dx || way
+        b.scrollLeft += dx
+        if (Math.abs(dx) < 5 && prev > Math.abs(dx)) { mode = 'rest'; settle() }
+      } else if (mode !== 'rest') b.scrollTop += dy
+      prev = Math.abs(dx)
+    }
+    b.addEventListener('wheel', wheel, { passive: false })
+    return () => { b.removeEventListener('wheel', wheel); clearTimeout(idle); clearTimeout(back); b.style.scrollSnapType = '' }
+  }, [col])
+}
+
 const GUTTER = 58
 const SPAN = 35 // days drawn at once; scrolling near either end moves the run along
 type Say = (day: string) => void
@@ -104,6 +148,7 @@ function Grid({ per, day, jump, actual, see }: { per: 1 | 7; day: string; jump: 
     see(want)
   }, [want, jump])
   useLayoutEffect(place, [base, col])
+  useSwipe(box, col)
   const ready = col > 0
   useLayoutEffect(() => { if (ready) box.current!.scrollTop = (want <= today && today < addDays(want, cols) ? Math.max(0, mins(now.slice(11)) / 60 - 2) : 7) * HOUR }, [ready])
   const scrolled = () => {

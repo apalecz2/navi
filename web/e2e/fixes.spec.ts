@@ -68,3 +68,44 @@ test('every button says what it does', async ({ page, app }) => {
   await page.getByRole('button', { name: 'Add', exact: true }).hover()
   await expect(page.locator('.tip')).toHaveText('Add a task, habit, note and more (N)')
 })
+
+test('every hover explanation is wholly on the screen', async ({ page, app }) => {
+  await app.habit('Morning flow', { steps: [{ title: 'Deep squat hold', kind: 'timed', seconds: 60 }] })
+  await page.setViewportSize({ width: 1100, height: 700 })
+  let seen = 0
+  for (const path of ['/calendar']) {
+    await page.goto(path)
+    await expect(page.locator('h1')).toBeVisible()
+    for (const el of await page.locator('.rail a, .rail button, .top button, .pagehead button').all()) {
+      if (!await el.isVisible()) continue
+      await page.mouse.move(550, 690)
+      await expect(page.locator('.tip')).toHaveCount(0)
+      const says = await el.evaluate((e) => (e as HTMLElement).dataset.tip)
+      if (!says) continue
+      await el.hover()
+      // Read in one go: tip and button as they are at that moment.
+      const got = await el.evaluate(async (e) => {
+        for (let i = 0; i < 40; i++) {
+          const t = document.querySelector('.tip')
+          if (t) { const a = t.getBoundingClientRect(), b = e.getBoundingClientRect(); return { on: a.left >= 0 && a.top >= 0 && a.right <= innerWidth && a.bottom <= innerHeight, clear: a.right <= b.left + 1 || a.left >= b.right - 1 || a.bottom <= b.top + 1 || a.top >= b.bottom - 1 } }
+          await new Promise((r) => setTimeout(r, 25))
+        }
+        return null
+      })
+      expect(got, `${path}: ${says}`).toEqual({ on: true, clear: true })
+      seen++
+    }
+  }
+  expect(seen).toBeGreaterThan(12)
+})
+
+test('the name of a habit with many steps is not squeezed away', async ({ page, app }) => {
+  const id = await app.habit('Morning flow', { steps: Array.from({ length: 14 }, (_, i) => ({ title: `Step number ${i + 1}`, kind: 'check', note: 'One segment at a time, exhaling fully as you round.' })) })
+  await page.goto('/habits?o=' + id)
+  const name = page.locator('.panel h2.title')
+  await expect(name).toBeVisible()
+  expect(await name.evaluate((e) => [e.clientHeight >= e.scrollHeight, e.clientHeight >= 27])).toEqual([true, true])
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const field = page.locator('.panel textarea.title')
+  expect(await field.evaluate((e) => e.clientHeight >= e.scrollHeight)).toBe(true)
+})

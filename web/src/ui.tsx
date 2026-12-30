@@ -139,7 +139,7 @@ function tipFor(target: EventTarget | null): [HTMLElement, string] | null {
 }
 /** One tooltip for everything, by pointer or keyboard. Touch has no hover, so it gets none. */
 export function Tips() {
-  const [tip, setTip] = useState<{ text: string; x: number; y: number; below: boolean } | null>(null)
+  const [tip, setTip] = useState<{ text: string; r: DOMRect; side: boolean } | null>(null)
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     let t: ReturnType<typeof setTimeout>, on: HTMLElement | null = null
@@ -155,8 +155,8 @@ export function Tips() {
       on = el
       t = setTimeout(() => {
         if (!el.isConnected) return hide()
-        const r = el.getBoundingClientRect(), below = r.top < 44
-        setTip({ text, x: Math.max(90, Math.min(innerWidth - 90, r.left + r.width / 2)), y: below ? r.bottom : r.top, below })
+        // Beside the rail, so it does not cover the button above.
+        setTip({ text, r: el.getBoundingClientRect(), side: !!el.closest('.rail') && innerWidth > 760 })
       }, el.matches('button, a') ? 350 : 60)
     }
     const all: [string, (e: Event) => void, boolean?][] = [['pointerover', show], ['focusin', show], ['focusout', hide], ['scroll', hide, true], ['pointerdown', hide, true], ['keydown', hide, true]]
@@ -164,8 +164,19 @@ export function Tips() {
     return () => { clearTimeout(t); all.forEach(([k, f, c]) => removeEventListener(k, f, c)) }
   }, [])
   // A popover, so it sits above dialogs too.
-  useLayoutEffect(() => { if (tip) box.current?.showPopover?.() }, [tip])
-  return tip && <div key={tip.text + tip.x} ref={box} popover="manual" className={'tip' + (tip.below ? ' below' : '')} role="presentation" style={{ left: tip.x, top: tip.y }}>{tip.text}</div>
+  // Placed once its size is known, so all of it is on the screen whatever it says.
+  useLayoutEffect(() => {
+    const b = box.current
+    if (!tip || !b) return
+    b.showPopover?.()
+    const { r, side } = tip, w = b.offsetWidth, h = b.offsetHeight, gap = 7, edge = 8
+    const x = side ? r.right + gap : r.left + r.width / 2 - w / 2
+    const above = r.top - h - gap
+    const y = side ? r.top + r.height / 2 - h / 2 : above >= edge ? above : r.bottom + gap
+    b.style.left = Math.max(edge, Math.min(innerWidth - w - edge, x)) + 'px'
+    b.style.top = Math.max(edge, Math.min(innerHeight - h - edge, y)) + 'px'
+  }, [tip])
+  return tip && <div key={tip.text + tip.r.x + tip.r.y} ref={box} popover="manual" className="tip" role="presentation">{tip.text}</div>
 }
 
 export function useMedia(q: string) {

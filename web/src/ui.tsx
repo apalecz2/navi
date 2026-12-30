@@ -26,6 +26,12 @@ export function Segments<T extends string>({ value, set, options, label }: { val
     </div>
   )
 }
+/** A one-line box that wraps and grows, so nothing written in it is cut off. */
+export function Grow({ set, ...p }: { set: (v: string) => void; value: string; placeholder?: string; className?: string; 'aria-label'?: string }) {
+  const box = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => { const b = box.current!; const fit = () => { b.style.height = 'auto'; b.style.height = b.scrollHeight + 2 + 'px' }; fit(); const w = new ResizeObserver(() => { if (b.clientWidth !== last) { last = b.clientWidth; fit() } }); let last = b.clientWidth; w.observe(b); return () => w.disconnect() }, [p.value])
+  return <textarea ref={box} rows={1} {...p} onChange={(e) => set(e.target.value.replace(/\n/g, ' '))} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }} />
+}
 /** An input that saves when you leave it, or press Enter. */
 export function Edit({ value, save, area, className = '', ...p }: { value: string; save: (v: string) => void; area?: boolean; className?: string; placeholder?: string; type?: string; 'aria-label'?: string; inputMode?: 'decimal' | 'numeric'; min?: number; step?: string; list?: string }) {
   const [v, setV] = useState(value)

@@ -55,7 +55,7 @@ export function HabitRow({ h, date, days, logs, compact, dense }: { h: Habit; da
     <div className={`row habit ${status}`} data-habit={h.title}>
       <Tick status={status} color={colorOf(ix, h.id)} label={h.title} partial={d.rows.length > 1 ? `${d.done}/${d.rows.length}` : undefined}
         onClick={() => { mark(status === 'open' ? 'completed' : 'open') }} />
-      <button type="button" className="grow plain" data-tip="Open details" onClick={() => open(h.id)}>
+      <button type="button" className="grow plain" data-tip="Open details" onClick={() => open(h.id, date === s.today ? null : date)}>
         <b>{h.title}</b>
         {!compact && (at || note) && <small>{[at, note].filter(Boolean).join(' · ')}</small>}
       </button>
@@ -95,6 +95,8 @@ export async function toTask(h: Habit) {
 // --- tasks -------------------------------------------------------------------
 
 const cap = (t: string) => t[0].toUpperCase() + t.slice(1)
+/** A task's status, with a tick that has not reached the server yet. */
+export function useTaskStatus(t: Task) { return (taskStatus(useStore().queue, t.id) ?? t.status) as Task['status'] }
 export function TaskRow({ t, where, extra }: { t: Task; where?: boolean; extra?: ReactNode }) {
   const s = useS()
   const { queue } = useStore()

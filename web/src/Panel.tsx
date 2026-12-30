@@ -1,17 +1,17 @@
-import { Archive, ArrowUpRight, CalendarPlus, Play, Plus, X } from 'lucide-react'
+import { Archive, ArrowUpRight, CalendarPlus, Pencil, Plus, X } from 'lucide-react'
 import { Suspense, useState } from 'react'
 import { HabitExtras, PrioritySelect, readWhen, StepsEditor, WhenPicker, writeWhen } from './forms'
 import { addDays, clock, containers, dur, entryMinutes, index, isContainer, monthDay, pathOf, plural, relDay, wall, within } from './lib'
-import { openObject, startTimer, TaskAdd, TypeIcon, typeName } from './parts'
+import { openObject, TaskAdd, toTask, TypeIcon, typeName } from './parts'
+import { HabitView, TaskView } from './Doing'
 import { part } from './load'
 import { Group, Moment, Reminders, RepeatPick } from './when'
 import { go, open, setQ, useLoc } from './router'
 import { act, toast, useQuery, useRange, useS } from './store'
 import type { Goal, Habit, HistoryRow, Link, Obj, Step, Task, Tracker, TrackerLog } from './types'
 import { Button, Edit, Field, Icon, Swatches, Toggle } from './ui'
-import { Heatmap } from './views/Habits'
 import { GoalBar, GoalHistory } from './views/Work'
-import { Line, Progress } from './views/Workout'
+import { Line } from './views/Workout'
 
 const NoteEditor = part(() => import('./Note'))
 const patch = (o: Obj, f: object) => act('PATCH', '/objects', { [o.id]: f })
@@ -30,19 +30,27 @@ export function Panel() {
   let o = ix.by.get(id)
   if (o?.type === 'shortcut' && o.target_id) o = ix.by.get(o.target_id)
   const close = () => open(null)
+  const [editing, setEditing] = useState(false)
   if (!o) return <aside className="panel"><header><span className="grow" /><Icon label="Close" onClick={close}><X size={18} /></Icon></header><p className="dim">This was archived or removed.</p></aside>
   const O = o
   const journal = s.notes.find((n) => n.id === O.id)?.journal_on
   const inside = within(ix, O.id)!
+  const does = O.type === 'habit' || O.type === 'task' // these open ready to do, not to change
   const rename = (title: string) => { if (title.trim() || O.type === 'text') void (O.type === 'task' ? act('PATCH', `/tasks/${O.id}`, { title }) : patch(O, { title: title.trim() })) }
   return (
     <aside className={'panel' + (O.type === 'note' ? ' wide' : '')} aria-label={O.title || typeName[O.type]} onKeyDown={(e) => { if (e.key === 'Escape' && !(e.target as Element).closest('input,textarea,select,.prose')) close() }}>
       <header>
         <span className="kind"><TypeIcon type={O.type} />{typeName[O.type]}</span><span className="grow" />
+        {does && <Button small tip={editing ? 'Back to just what you need to do it' : 'Change its name, dates, reminders, steps and place'} onClick={() => setEditing(!editing)}>{editing ? 'Finish editing' : <><Pencil size={13} />Edit</>}</Button>}
         {!path.startsWith('/map') && <Icon label="Show on the map" onClick={() => go(`/map${O.parent_id ? '/' + O.parent_id : ''}?o=${O.id}`)}><ArrowUpRight size={17} /></Icon>}
         <Icon label="Close" onClick={close}><X size={18} /></Icon>
       </header>
       <div className="panelbody">
+        {does && !editing ? <>
+          <h2 className="title">{O.title}</h2>
+          {O.type === 'habit' ? s.habits.filter((h) => h.id === O.id).map((h) => <HabitView key={h.id} h={h} />) : s.tasks.filter((t) => t.id === O.id).map((t) => <TaskView key={t.id} t={t} />)}
+          <History id={O.id} />
+        </> : <>
         {journal ? <h2 className="title">{relDay(journal, s.today)}, {monthDay(journal)}</h2> : <Edit area className="title" aria-label="Name" value={O.title} save={rename} />}
         {O.type === 'habit' && s.habits.filter((h) => h.id === O.id).map((h) => <HabitDetail key={h.id} h={h} />)}
         {O.type === 'task' && s.tasks.filter((t) => t.id === O.id).map((t) => <TaskDetail key={t.id} t={t} />)}
@@ -57,7 +65,8 @@ export function Panel() {
         {!journal && <Place o={O} />}
         <Links o={O} />
         <History id={O.id} />
-        {!journal && <Button tip="Put it away. You can undo this." kind="danger" small onClick={async () => { if (await archive(O)) close() }}><Archive size={14} />Archive</Button>}
+        {!journal && <Button tip="Put it away. You can undo this." kind="danger" small onClick={async () => { if (await archive(O)) close() }}><Archive size={14} />{s.tasks.some((t) => t.id === O.id && t.repeat) ? 'Archive and stop repeating' : 'Archive'}</Button>}
+        </>}
       </div>
     </aside>
   )
@@ -123,14 +132,11 @@ function HabitDetail({ h }: { h: Habit }) {
   const until = h.paused_until && Date.parse(h.paused_until) > Date.now() ? wall(h.paused_until, s.tz).slice(0, 10) : null
   const pause = (days: number) => act('POST', `/habits/${h.id}/pause`, { until: new Date(Date.now() + days * 864e5).toISOString() }, { done: `Paused for ${plural(days, 'day')}. Those days will not count as missed.` })
   return <>
-    <div className="stats"><div><small>In a row</small><b>{plural(h.stats.streak, h.stats.streak_unit || 'day')}</b></div><div><small>Best</small><b>{h.stats.best}</b></div><div><small>Last 30 days</small><b>{Math.round(h.stats.rate30 * 100)}%</b></div><div><small>All time</small><b>{h.stats.total}</b></div></div>
-    <div className="acts">{h.steps.some((x) => x.kind !== 'check') && <Button tip="Open its steps with timers" kind="main" onClick={() => go('/workout/' + h.id)}><Play size={14} />Start</Button>}<Button tip="Time how long you spend on it" onClick={() => startTimer({ object_id: h.id })}>Start timer</Button></div>
-    <section><h3>Last 26 weeks</h3><Heatmap scope={null} habit={h.id} weeks={26} /></section>
     <section><h3>When</h3><WhenPicker w={w} set={setW} text={h.schedule_text} />{newWhen && <Button tip="Use this schedule from now on" kind="main" small onClick={() => save({ schedule: writeWhen(w) })}>Save schedule</Button>}<Toggle label="Remind me" on={h.notify} set={(notify) => save({ notify })} />
       {until ? <p className="note">Paused until {relDay(until, s.today)}. <button className="link" onClick={() => act('POST', `/habits/${h.id}/pause`, {})}>Resume</button></p> : <p className="dim">Pause for <button className="link" onClick={() => pause(1)}>a day</button>, <button className="link" onClick={() => pause(7)}>a week</button> or <button className="link" onClick={() => pause(28)}>four weeks</button>.</p>}</section>
     <section><h3>Steps</h3><StepsEditor steps={steps} set={setSteps} units={s.settings.units} />{newSteps && <Button tip="Keep these steps" kind="main" small onClick={async () => { const keep = steps.filter((x) => x.title.trim()); if (await save({ steps: keep })) setSteps(keep) }}>Save steps</Button>}</section>
-    {h.steps.filter((x) => x.kind !== 'check').map((x) => <Progress key={x.id} title={x.title} />)}
     <section><h3>Making it stick</h3><HabitExtras a={attrs} set={setAttrs} />{newAttrs && <Button tip="Keep these settings" kind="main" small onClick={() => save({ attrs })}>Save</Button>}</section>
+    <div className="acts"><Button tip="For something with no streak to keep: it waits until it is done, then comes back" small onClick={() => toTask(h)}>Make it a repeating task</Button></div>
     <Field label="Notes"><Edit area value={h.notes} save={(notes) => save({ notes })} /></Field>
   </>
 }
@@ -149,7 +155,7 @@ function TaskDetail({ t }: { t: Task }) {
     <Field label="Priority" row><PrioritySelect value={t.priority} set={(priority) => save({ priority })} /></Field>
     <Field label="Estimate" row><span className="inline"><Edit type="number" min={0} aria-label="Estimate in minutes" value={String(t.estimate_minutes ?? '')} save={(v) => save({ estimate_minutes: +v || 0 })} /> min{spent > 0 && <small>{dur(spent)} spent</small>}</span></Field>
     <Toggle label="Do today" on={t.focus_on === s.today} set={(v) => save({ focus_on: v ? s.today : '' })} />
-    <div className="acts"><Button tip="Time how long you spend on it" onClick={() => startTimer({ object_id: t.id })}>Start timer</Button><Button tip="Book time for it in the calendar" onClick={() => setQ({ ev: 'new', task: t.id })}><CalendarPlus size={15} />Set time aside</Button></div>
+    <div className="acts"><Button tip="Book time for it in the calendar" onClick={() => setQ({ ev: 'new', task: t.id })}><CalendarPlus size={15} />Set time aside</Button></div>
     <Field label="Notes"><Edit area value={t.notes} save={(notes) => save({ notes })} placeholder="Details, links, next step" /></Field>
   </>
 }

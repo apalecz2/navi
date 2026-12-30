@@ -22,4 +22,5 @@ export function setQ(p: Record<string, string | null>, replace = false) {
   go(location.pathname + (s ? '?' + s : ''), replace)
 }
 export const useLoc = () => useSyncExternalStore((f) => (subs.add(f), () => void subs.delete(f)), () => snap)
-export const open = (id: string | null) => setQ({ o: id, ev: null })
+/** Opens something's details. day is for a habit looked at on another day. */
+export const open = (id: string | null, day: string | null = null) => setQ({ o: id, ev: null, day })

@@ -6,7 +6,7 @@ import { DAY_NAMES as NAMES, DAYS } from './repeat'
 import { go, open, setQ, useLoc } from './router'
 import { act, useS } from './store'
 import type { Attrs, ObjType, Schedule, Step } from './types'
-import { Button, Dialog, Field, Icon, Segments, Swatches, Toggle } from './ui'
+import { Button, Dialog, Field, Grow, Icon, Segments, Swatches, Toggle } from './ui'
 import { typeName } from './parts'
 import { Group, Moment, Reminders, RepeatPick } from './when'
 
@@ -54,15 +54,15 @@ export function StepsEditor({ steps, set, units }: { steps: Step[]; set: (s: Ste
       {steps.map((x, i) => (
         <div key={i} className={'stepedit' + (drag === i ? ' drag' : '')} onDragOver={(e) => { if (drag !== null) { e.preventDefault(); if (drag !== i) { const n = [...steps]; n.splice(i, 0, n.splice(drag, 1)[0]); set(n); setDrag(i) } } }}>
           <span className="handle" draggable onDragStart={() => setDrag(i)} onDragEnd={() => setDrag(null)} aria-hidden><GripVertical size={14} /></span>
-          <input value={x.title} placeholder="Step" aria-label={`Step ${i + 1}`} onChange={(e) => put(i, { title: e.target.value })} />
-          <select value={x.kind} aria-label={`Step ${i + 1} kind`} onChange={(e) => put(i, { kind: e.target.value as Step['kind'], sets: x.sets || (e.target.value === 'check' ? 1 : 3) })}><option value="check">Tick</option><option value="strength">Sets and reps</option><option value="timed">Timed sets</option></select>
+          <Grow value={x.title} placeholder="Step" aria-label={`Step ${i + 1}`} set={(title) => put(i, { title })} />
           <Icon label={`Remove step ${i + 1}`} onClick={() => set(steps.filter((_, k) => k !== i))}><X size={14} /></Icon>
-          {x.kind !== 'check' && <div className="plan">
-            <label><input type="number" min={1} max={20} value={x.sets || 1} onChange={(e) => put(i, { sets: +e.target.value || 1 })} />sets</label>
-            {x.kind === 'strength' ? <><label><input type="number" min={0} value={x.reps ?? ''} onChange={(e) => put(i, { reps: num(e.target.value) })} />reps</label><label><input type="number" min={0} step="any" value={toUnit(x.weight_kg, units) ?? ''} onChange={(e) => put(i, { weight_kg: fromUnit(num(e.target.value), units) })} />{units}</label></>
+          <div className="plan">
+            <select value={x.kind} aria-label={`Step ${i + 1} kind`} onChange={(e) => put(i, { kind: e.target.value as Step['kind'], sets: x.sets || (e.target.value === 'check' ? 1 : 3) })}><option value="check">Tick</option><option value="strength">Sets and reps</option><option value="timed">Timed sets</option></select>
+            {x.kind !== 'check' && <label><input type="number" min={1} max={20} value={x.sets || 1} onChange={(e) => put(i, { sets: +e.target.value || 1 })} />sets</label>}
+            {x.kind === 'check' ? null : x.kind === 'strength' ? <><label><input type="number" min={0} value={x.reps ?? ''} onChange={(e) => put(i, { reps: num(e.target.value) })} />reps</label><label><input type="number" min={0} step="any" value={toUnit(x.weight_kg, units) ?? ''} onChange={(e) => put(i, { weight_kg: fromUnit(num(e.target.value), units) })} />{units}</label></>
               : <label><input type="number" min={0} value={x.seconds ?? ''} onChange={(e) => put(i, { seconds: num(e.target.value) })} />seconds</label>}
-          </div>}
-          {x.title && <input className="cue" value={x.note} placeholder="Cue, such as form or sides" aria-label={`Step ${i + 1} cue`} onChange={(e) => put(i, { note: e.target.value })} />}
+          </div>
+          {x.title && <Grow className="cue" value={x.note} placeholder="Cue, such as form or sides" aria-label={`Step ${i + 1} cue`} set={(note) => put(i, { note })} />}
         </div>
       ))}
       <Button tip="Add another step to this routine" small onClick={() => set([...steps, { id: '', title: '', kind: steps.at(-1)?.kind ?? 'check', sets: steps.at(-1)?.sets ?? 1, reps: steps.at(-1)?.reps ?? null, weight_kg: null, seconds: null, note: '' }])}><Plus size={14} />Add a step</Button>

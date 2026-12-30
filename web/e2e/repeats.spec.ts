@@ -20,6 +20,8 @@ test('the add form fills itself in from the name, and can be set by hand', async
   // Due is changed on the details page by typing, then by picking.
   await page.goto('/today?o=' + t.id)
   const panel = page.locator('.panel')
+  await expect(panel).toContainText('Every Friday')
+  await panel.getByRole('button', { name: 'Edit' }).click()
   const due = panel.getByRole('combobox', { name: 'Due' })
   await due.fill('tomorrow 5pm')
   await expect(page.getByText('Tomorrow at 5:00pm')).toBeVisible()

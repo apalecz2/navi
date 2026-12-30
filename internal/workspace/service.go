@@ -73,7 +73,8 @@ type Settings struct {
 	TimeCheckins  bool   `json:"time_checkins"`
 	CheckinHours  int    `json:"checkin_hours"`
 	Comebacks     bool   `json:"comebacks"`
-	Units         string `json:"units"` // kg or lb
+	OfferTime     bool   `json:"offer_time"` // after a tick, offer to log the time before it
+	Units         string `json:"units"`      // kg or lb
 	WakingMinutes int    `json:"waking_minutes"`
 	Onboarded     bool   `json:"onboarded"`
 	TZ            string `json:"tz"` // empty follows DEFAULT_TZ
@@ -84,7 +85,7 @@ func DefaultSettings() Settings {
 	return Settings{
 		MorningAt: "08:00", EveningAt: "21:00", QuietFrom: "22:30", QuietTo: "07:00",
 		DayStartHour: 4, WeekStart: 1, MaxNudges: 5,
-		MorningPlan: true, Evening: true, WeeklyReview: true, TimeCheckins: true, CheckinHours: 3, Comebacks: true,
+		MorningPlan: true, Evening: true, WeeklyReview: true, TimeCheckins: true, CheckinHours: 3, Comebacks: true, OfferTime: true,
 		Units: "lb", WakingMinutes: 16 * 60,
 	}
 }

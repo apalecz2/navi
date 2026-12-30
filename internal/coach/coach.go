@@ -656,8 +656,21 @@ func (c *Coach) timeCheckin(ctx context.Context, d *day) error {
 			rows = append(rows, []transport.Button{b})
 		}
 	}
+	body := fmt.Sprintf("%s since %s has nothing logged. What was it, mostly?", workspace.Minutes(int(gap.To.Sub(gap.From).Minutes())), clock(gap.From, d))
+	plan, err := c.ws.Planned(ctx, d.today)
+	if err != nil {
+		return err
+	}
+	if len(plan) > 0 {
+		names := make([]string, len(plan))
+		for i, e := range plan {
+			names[i] = e.Title
+		}
+		body += "\nYour calendar had " + strings.Join(names, ", ") + "."
+		rows = append([][]transport.Button{{{Label: "Went as planned", Data: "w1:p1:" + d.today}}}, rows...)
+	}
 	return c.say(ctx, d, "time", "", fmt.Sprintf("time:%s:%d", domain.FormatTime(gap.From), int(gap.To.Sub(gap.From).Hours())/d.set.CheckinHours),
-		transport.Outbound{Body: fmt.Sprintf("%s since %s has nothing logged. What was it, mostly?", workspace.Minutes(int(gap.To.Sub(gap.From).Minutes())), clock(gap.From, d)), Buttons: rows})
+		transport.Outbound{Body: body, Buttons: rows})
 }
 
 // comebacks speak about a habit that has slipped three times running, at most

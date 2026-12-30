@@ -1,10 +1,11 @@
-import { Bell, CalendarDays, Clock, MapPin, Pencil, Plus, Repeat, Video, X } from 'lucide-react'
+import { Bell, CalendarDays, Check, Clock, MapPin, Pencil, Plus, Repeat, Video, X } from 'lucide-react'
 import { Fact, Facts, Prose } from './Doing'
-import { clock, daysBetween, dur, index, longDay, relDay, shortDay, wall } from './lib'
+import { clock, daysBetween, dur, entryMinutes, index, longDay, relDay, shortDay, wall } from './lib'
 import { Finder, isOpen, openObject, TypeIcon, useTaskStatus } from './parts'
+import { eventLogged, wentAsPlanned } from './Spent'
 import { sayReminder, sayRepeat } from './repeat'
 import { open, setQ, useLoc } from './router'
-import { act, setTask, useQuery, useS } from './store'
+import { act, setTask, useQuery, useRange, useS } from './store'
 import type { Instance, State, Task } from './types'
 import { Button, Icon, Tick, useNow } from './ui'
 
@@ -70,7 +71,19 @@ function EventView({ e }: { e: Instance }) {
       <Finder label="Link a task or habit" types={['task', 'habit', 'note']} not={rows.map((r) => r.id)} pick={(o) => link(e, o.id, true)}
         make={day === s.today ? { text: 'as a task you did', run: async (title) => { const o = await act('POST', '/objects', { type: 'task', title, place: {}, task: { status: 'done' } }); if (o) await link(e, o.id, true) } } : undefined} />
     </section>
+    {!e.all_day && Date.parse(e.ends_at) <= now && <EventTime e={e} day={day} />}
   </>
+}
+
+function EventTime({ e, day }: { e: Instance; day: string }) {
+  const s = useS()
+  const r = useRange(day, wall(e.ends_at, s.tz).slice(0, 10))
+  if (!r) return null
+  const mine = r.time.filter((t) => t.event_id === e.event_id && t.event_start === (e.repeats ? e.original_start : ''))
+  if (mine.length) return <section><h3>Time</h3>{mine.map((t) => <button key={t.id} type="button" className="plain hit" data-tip="Change this block of time" onClick={() => setQ({ time: t.id, on: day })}><Clock size={15} />{dur(entryMinutes(t))} logged<small>{clock(wall(t.started_at, s.tz))} to {clock(wall(t.ended_at!, s.tz))}</small></button>)}</section>
+  if (eventLogged(e, r.time)) return null
+  return <section><h3>Time</h3><div className="acts"><Button tip="Log it at the time it was booked for" kind="main" onClick={() => wentAsPlanned(e)}><Check size={15} />Went as planned</Button>
+    <Button tip="Say what the time really went on, or when" onClick={() => setQ({ time: 'new', mix: '1', from: '1', a: wall(e.starts_at, s.tz), b: wall(e.ends_at, s.tz) })}>It went differently</Button></div></section>
 }
 
 function Did({ e, id, booked }: { e: Instance; id: string; booked: boolean }) {

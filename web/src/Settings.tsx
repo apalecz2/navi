@@ -34,7 +34,7 @@ export function SettingsPage() {
         <Field label="A new day starts at" hint="Before this, ticks still count for the day before." row><select value={c.day_start_hour} onChange={(e) => save({ day_start_hour: +e.target.value })}>{[0, 1, 2, 3, 4, 5, 6].map((h) => <option key={h} value={h}>{clock(`0${h}:00`)}</option>)}</select></Field>
         <Field label="Weeks start on" row><select value={c.week_start} onChange={(e) => save({ week_start: +e.target.value })}><option value={1}>Monday</option><option value={0}>Sunday</option></select></Field>
         <Field label="Weights in" row><select value={c.units} onChange={(e) => save({ units: e.target.value as 'kg' })}><option value="kg">Kilograms</option><option value="lb">Pounds</option></select></Field>
-        <Field label="Waking hours a day" hint="Used to work out time with no record." row><Edit type="number" min={1} value={String(c.waking_minutes / 60)} save={(v) => save({ waking_minutes: Math.round(+v * 60) })} /></Field>
+        <Toggle label="Offer to log time after a tick" hint="A small bar asks how long it took, when the time before is not logged. Leaving it alone is fine." on={c.offer_time} set={(offer_time) => save({ offer_time })} />
         <Field label="Time zone" row><select value={c.tz} onChange={(e) => save({ tz: e.target.value })}><option value="">Follow the server ({s.tz})</option>{Intl.supportedValuesOf('timeZone').map((z) => <option key={z}>{z}</option>)}</select></Field></section>
       <Categories />
       <SyncBox feed={link?.calendar_feed} />

@@ -1,6 +1,7 @@
 import { Check, ChevronLeft, ChevronRight, PanelRight, Plus, Trash2 } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { addDays, clock, clockShort, daysBetween, dur, hhmm, index, longDay, mins, monthDay, monthYear, paint, range, relDay, toUTC, wall, weekday, weekOf, within } from '../lib'
+import { paintOf } from '../Spent'
 import { sayWhen } from '../EventPanel'
 import { entryName, isOpen, TypeIcon } from '../parts'
 import { open, openEvent, setQ, useLoc } from '../router'
@@ -172,14 +173,14 @@ function Grid({ per, day, jump, actual, see }: { per: 1 | 7; day: string; jump: 
           onClick={(e) => { if ((e.nativeEvent as PointerEvent).pointerType === 'touch' && e.target instanceof Element && !e.target.closest('button')) { const p = at(e); const m = Math.floor(p.m / 30) * 30; setQ({ ev: 'new', at: `${p.day}T${hhmm(m)}`, to: stamp(p.day, m + 60) }) } }}
           onDragOver={(e) => { if (e.dataTransfer.types.includes('navi/task')) e.preventDefault() }}
           onDrop={(e) => { const id = e.dataTransfer.getData('navi/task'); if (!id) return; e.preventDefault(); const p = at(e); void block(s, id, p.day, snap(p.m)) }}>
-          <i className="nowline" style={{ top: (mins(now.slice(11)) / 60) * HOUR }} />
+          <i className="nowacross" style={{ top: (mins(now.slice(11)) / 60) * HOUR }} />
           {days.map((d) => (
             <div key={d} className={'daycol' + (d === today ? ' now' : '')}>
               {actual && r?.time.map((t) => {
                 const a = wall(t.started_at, s.tz), b = wall(t.ended_at ?? Date.now(), s.tz)
                 if (a.slice(0, 10) > d || b.slice(0, 10) < d) return null
                 const x = a.slice(0, 10) < d ? 0 : mins(a.slice(11)), y = b.slice(0, 10) > d ? 1440 : mins(b.slice(11))
-                return <i key={t.id} className="did" data-tip={`Did: ${entryName(s, t)}, ${dur(y - x)}`} style={{ top: (x / 60) * HOUR, height: Math.max(2, ((y - x) / 60) * HOUR), background: paint(s.categories.find((c) => c.id === t.category_id)?.color) }} />
+                return <i key={t.id} className="did" data-tip={`Did: ${entryName(s, t)}, ${dur(y - x)}`} style={{ top: (x / 60) * HOUR, height: Math.max(2, ((y - x) / 60) * HOUR), background: paintOf(s, t, 'bottom') }} />
               })}
               {boxes.filter((x) => x.day === d && !(drag?.ev && drag.moved && x.ev === drag.ev)).map((x) => (
                 <button key={x.key} type="button" className={['event', x.ev.read_only && 'ro', x.b - x.a < 35 && 'short', active === x.ev.event_id + x.ev.original_start && 'on', Date.parse(x.ev.ends_at) <= ms ? 'past' : Date.parse(x.ev.starts_at) <= ms && 'current'].filter(Boolean).join(' ')} data-tip={[x.ev.title, sayWhen(s, x.ev), x.ev.location.startsWith('http') ? '' : x.ev.location, x.ev.done.length ? 'Did: ' + x.ev.done.map((o) => o.title).join(', ') : ''].filter(Boolean).join('\n')}

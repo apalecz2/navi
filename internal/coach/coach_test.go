@@ -296,6 +296,20 @@ func TestTimeCheckinFillsTheGap(t *testing.T) {
 	if r.Body != "Logged 4h as Deep work." {
 		t.Fatalf("%+v", r)
 	}
+
+	// With something in the calendar, the plan is one tap away.
+	ph.take()
+	title, x, y := "Job", k.Date(0)+"T14:00", k.Date(0)+"T17:00"
+	_, err = k.CreateEvent(k.Ctx, ws.EventInput{Title: &title, Start: &x, End: &y})
+	k.Ok(err)
+	k.At(0, 18, 0)
+	k.Ok(c.Tick(k.Ctx))
+	if len(ph.got) != 1 || !strings.Contains(ph.got[0].Body, "Your calendar had Job.") {
+		t.Fatalf("%q", ph.take())
+	}
+	if r = c.Button(k.Ctx, button(ph.got[0].Buttons, "Went as planned")); r.Body != "Logged 3h from your calendar." {
+		t.Fatalf("%+v", r)
+	}
 }
 
 func TestForgottenTimer(t *testing.T) {

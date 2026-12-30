@@ -561,15 +561,44 @@ func (x *srv) register(s *mcp.Server) {
 		}) (any, error) {
 			return m{"ok": true}, x.ws.StopTimer(ctx, nz(in.At))
 		})
-	add(s, x, "log_time", "Log time", "Record a finished block of time. Blocks cannot overlap. list_time gives the category ids.", write,
+	type part struct {
+		ObjectID   string `json:"object_id,omitempty"`
+		CategoryID string `json:"category_id,omitempty"`
+		Share      int    `json:"share,omitempty" jsonschema:"1 for a little, 2 for some, 4 for most of it"`
+	}
+	add(s, x, "log_time", "Log time", "Record a finished block of time. Blocks cannot overlap. list_time gives the category ids. When the person moved between several things, do not ask when each began: give parts with a rough share each, and the minutes are split and shown as an estimate.", write,
 		func(ctx context.Context, in struct {
 			Start      string `json:"start"`
 			End        string `json:"end"`
 			ObjectID   string `json:"object_id,omitempty"`
 			CategoryID string `json:"category_id,omitempty"`
 			Note       string `json:"note,omitempty"`
+			Parts      []part `json:"parts,omitempty" jsonschema:"several things in one block, instead of object_id and category_id"`
 		}) (any, error) {
-			return x.ws.PutTime(ctx, "", workspace.TimeInput{StartedAt: &in.Start, EndedAt: &in.End, ObjectID: nz(in.ObjectID), CategoryID: nz(in.CategoryID), Note: nz(in.Note)})
+			v := workspace.TimeInput{StartedAt: &in.Start, EndedAt: &in.End, ObjectID: nz(in.ObjectID), CategoryID: nz(in.CategoryID), Note: nz(in.Note)}
+			if len(in.Parts) > 0 {
+				ps := []store.TimePart{}
+				for _, p := range in.Parts {
+					ps = append(ps, store.TimePart{ObjectID: nz(p.ObjectID), CategoryID: nz(p.CategoryID), Share: p.Share})
+				}
+				v.Parts = &ps
+			}
+			return x.ws.PutTime(ctx, "", v)
+		})
+	add(s, x, "log_as_planned", "Log events as they were planned", "Record that events went as planned, filling only time nothing else accounts for. Give one event's id (with original_start if it repeats), or a date for every event of that day that has ended. Only do this when the person says it went as planned.", write,
+		func(ctx context.Context, in struct {
+			ID            string `json:"id,omitempty"`
+			OriginalStart string `json:"original_start,omitempty"`
+			Date          string `json:"date,omitempty"`
+		}) (any, error) {
+			var got []store.TimeEntry
+			var err error
+			if in.ID != "" {
+				got, err = x.ws.LogEvent(ctx, in.ID, in.OriginalStart)
+			} else {
+				got, err = x.ws.LogDay(ctx, x.day(ctx, in.Date))
+			}
+			return m{"logged": x.blocks(ctx, got)}, err
 		})
 	add(s, x, "pause", "Pause", "Pause one habit, or everything, until a local date. An empty until resumes. Paused days are not missed.", same,
 		func(ctx context.Context, in struct {
@@ -664,6 +693,9 @@ func (x *srv) blocks(ctx context.Context, entries []store.TimeEntry) []m {
 		}
 		if e.Title != nil {
 			b["what"] = *e.Title
+		}
+		if len(e.Parts) > 0 {
+			b["parts"], b["approximate"] = e.Parts, true
 		}
 		if e.Note != "" {
 			b["note"] = e.Note

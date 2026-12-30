@@ -60,6 +60,56 @@ type TimeEntry struct {
 	Note       string  `json:"note"`
 	Source     string  `json:"source"`
 	Title      *string `json:"title"`
+	// Parts, when there are any, share the block out between several things.
+	// ObjectID and CategoryID are then empty, and the minutes of each part are
+	// an estimate.
+	Parts      []TimePart `json:"parts"`
+	EventID    *string    `json:"event_id"`    // the event it was logged from
+	EventStart *string    `json:"event_start"` // which appearance of it, '' if it does not repeat
+}
+
+// TimePart is one of several things a block held. Share is its weight against
+// the others.
+type TimePart struct {
+	ObjectID   *string `json:"object_id"`
+	CategoryID *string `json:"category_id"`
+	Share      int     `json:"share"`
+	Title      *string `json:"title,omitempty"`
+}
+
+// Split calls f with each thing the block held and its fraction of it.
+func (e TimeEntry) Split(f func(objectID, categoryID *string, fraction float64)) {
+	if len(e.Parts) == 0 {
+		f(e.ObjectID, e.CategoryID, 1)
+		return
+	}
+	total := 0
+	for _, p := range e.Parts {
+		total += p.Share
+	}
+	for _, p := range e.Parts {
+		f(p.ObjectID, p.CategoryID, float64(p.Share)/float64(max(total, 1)))
+	}
+}
+
+type jsonParts []TimePart
+
+func (j *jsonParts) Scan(v any) error {
+	var r rawText
+	if err := r.Scan(v); err != nil {
+		return err
+	}
+	return json.Unmarshal(r, (*[]TimePart)(j))
+}
+
+func partsText(parts []TimePart) string {
+	out := make([]TimePart, len(parts))
+	for i, p := range parts {
+		p.Title = nil // read from the object every time
+		out[i] = p
+	}
+	b, _ := json.Marshal(out) // strings and numbers cannot fail
+	return string(b)
 }
 
 // Span returns the block's bounds, using now for a running timer.
@@ -72,11 +122,13 @@ func (e TimeEntry) Span(now time.Time) (time.Time, time.Time) {
 	return a, b
 }
 
-const timeSelect = `SELECT t.id, t.object_id, t.category_id, t.started_at, t.ended_at, t.note, t.source, o.title
+const timeSelect = `SELECT t.id, t.object_id, t.category_id, t.started_at, t.ended_at, t.note, t.source, o.title,
+  (SELECT json_group_array(json_object('object_id', p.value ->> 'object_id', 'category_id', p.value ->> 'category_id', 'share', p.value ->> 'share', 'title', po.title))
+   FROM json_each(t.parts) p LEFT JOIN objects po ON po.id = p.value ->> 'object_id'), t.event_id, t.event_start
 FROM time_entries t LEFT JOIN objects o ON o.id = t.object_id `
 
 func timeDest(e *TimeEntry) []any {
-	return []any{&e.ID, &e.ObjectID, &e.CategoryID, &e.StartedAt, &e.EndedAt, &e.Note, &e.Source, &e.Title}
+	return []any{&e.ID, &e.ObjectID, &e.CategoryID, &e.StartedAt, &e.EndedAt, &e.Note, &e.Source, &e.Title, (*jsonParts)(&e.Parts), &e.EventID, &e.EventStart}
 }
 
 // ListTime returns every entry that overlaps [from, to).
@@ -160,6 +212,8 @@ func putTimeTx(ctx context.Context, tx dbtx, e TimeEntry, replace bool) error {
 		what := clash.Note
 		if clash.Title != nil {
 			what = *clash.Title
+		} else if len(clash.Parts) > 0 {
+			what = "a mixed block"
 		}
 		if what == "" {
 			what = "another block"
@@ -172,11 +226,11 @@ func putTimeTx(ctx context.Context, tx dbtx, e TimeEntry, replace bool) error {
 		e.Source = Actor(ctx)
 	}
 	if replace {
-		return affected(tx.ExecContext(ctx, `UPDATE time_entries SET object_id = ?, category_id = ?, started_at = ?, ended_at = ?, note = ? WHERE id = ?`,
-			e.ObjectID, e.CategoryID, e.StartedAt, e.EndedAt, e.Note, e.ID))
+		return affected(tx.ExecContext(ctx, `UPDATE time_entries SET object_id = ?, category_id = ?, started_at = ?, ended_at = ?, note = ?, parts = ?, event_id = ?, event_start = ? WHERE id = ?`,
+			e.ObjectID, e.CategoryID, e.StartedAt, e.EndedAt, e.Note, partsText(e.Parts), e.EventID, e.EventStart, e.ID))
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO time_entries (id, object_id, category_id, started_at, ended_at, note, source, created_at) VALUES (?,?,?,?,?,?,?,?)`,
-		e.ID, e.ObjectID, e.CategoryID, e.StartedAt, e.EndedAt, e.Note, e.Source, domain.FormatTime(time.Now()))
+	_, err = tx.ExecContext(ctx, `INSERT INTO time_entries (id, object_id, category_id, started_at, ended_at, note, source, parts, event_id, event_start, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		e.ID, e.ObjectID, e.CategoryID, e.StartedAt, e.EndedAt, e.Note, e.Source, partsText(e.Parts), e.EventID, e.EventStart, domain.FormatTime(time.Now()))
 	if err != nil {
 		return fmt.Errorf("store: log time: %w", err)
 	}
@@ -186,6 +240,16 @@ func putTimeTx(ctx context.Context, tx dbtx, e TimeEntry, replace bool) error {
 // GetTime returns one entry.
 func (s *Store) GetTime(ctx context.Context, id string) (TimeEntry, error) {
 	return one(ctx, s.reader, timeDest, timeSelect+`WHERE t.id = ?`, id)
+}
+
+// LastEventCategory returns the category an event's time was last filed under.
+func (s *Store) LastEventCategory(ctx context.Context, eventID string) (*string, error) {
+	var id *string
+	err := s.reader.QueryRowContext(ctx, `SELECT category_id FROM time_entries WHERE event_id = ? AND category_id IS NOT NULL ORDER BY started_at DESC LIMIT 1`, eventID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return id, err
 }
 
 // DeleteTime removes an entry.
@@ -506,7 +570,7 @@ func (s *Store) DismissConflict(ctx context.Context, id string) error {
 // LastCategoryFor returns the category an object's time was last filed under.
 func (s *Store) LastCategoryFor(ctx context.Context, objectID string) (*string, error) {
 	var id *string
-	err := s.reader.QueryRowContext(ctx, `SELECT category_id FROM time_entries WHERE object_id = ? AND category_id IS NOT NULL ORDER BY started_at DESC LIMIT 1`, objectID).Scan(&id)
+	err := s.reader.QueryRowContext(ctx, `SELECT category_id FROM time_spans WHERE object_id = ? AND category_id IS NOT NULL ORDER BY started_at DESC LIMIT 1`, objectID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

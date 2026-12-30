@@ -398,6 +398,12 @@ func (a *API) Mount(mux *http.ServeMux) {
 	route("POST /events/{id}/done", handle(a, func(ctx context.Context, r *http.Request, in during) (none, error) {
 		return none{}, a.ws.LinkEvent(ctx, id(r), in.Original, in.ObjectID, in.On)
 	}))
+	route("POST /events/{id}/log", handle(a, func(ctx context.Context, r *http.Request, in during) ([]store.TimeEntry, error) {
+		return a.ws.LogEvent(ctx, id(r), in.Original)
+	}))
+	route("POST /planned/{id}", handle(a, func(ctx context.Context, r *http.Request, _ none) ([]store.TimeEntry, error) {
+		return a.ws.LogDay(ctx, id(r))
+	}))
 	route("DELETE /events/{id}", handle(a, func(ctx context.Context, r *http.Request, _ none) (none, error) {
 		return none{}, a.ws.DeleteEvent(ctx, id(r), q(r, "original"))
 	}))

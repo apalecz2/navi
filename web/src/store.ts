@@ -30,11 +30,11 @@ async function raw(method: string, path: string, body?: unknown): Promise<{ data
 }
 
 type Tick = { key: string; path: string; body: any; item?: string; date?: string; status?: DayStatus; task?: string; at: number }
-export type Toast = { id: number; text: string; undo?: boolean; bad?: boolean }
+export type Toast = { id: number; text: string; undo?: boolean | (() => unknown); bad?: boolean }
 
-type Store = { state: State | null; error: string; offline: boolean; queue: Tick[]; toasts: Toast[]; version: number; stale: boolean }
+type Store = { offer: { items: { id: string; title: string }[]; at: number } | null; state: State | null; error: string; offline: boolean; queue: Tick[]; toasts: Toast[]; version: number; stale: boolean }
 const QUEUE = 'navi.queue'
-let store: Store = { state: null, error: '', offline: false, queue: JSON.parse(localStorage.getItem(QUEUE) ?? '[]'), toasts: [], version: 0, stale: false }
+let store: Store = { offer: null, state: null, error: '', offline: false, queue: JSON.parse(localStorage.getItem(QUEUE) ?? '[]'), toasts: [], version: 0, stale: false }
 const subs = new Set<() => void>()
 function set(p: Partial<Store>) {
   store = { ...store, ...p, version: store.version + 1 }
@@ -48,7 +48,7 @@ export const useS = () => useSyncExternalStore(subscribe, () => store.state!)
 export const peek = () => store.state!
 
 let toastId = 0
-export function toast(text: string, o: { undo?: boolean; bad?: boolean } = {}) {
+export function toast(text: string, o: { undo?: Toast['undo']; bad?: boolean } = {}) {
   const t = { id: ++toastId, text, ...o }
   set({ toasts: [...store.toasts.slice(-2), t] })
   setTimeout(() => dismiss(t.id), o.bad ? 8000 : 5000)
@@ -164,11 +164,21 @@ function enqueue(t: Tick) {
   void flush()
 }
 /** Records how a habit went. Works with no signal. */
+/** Things ticked close together are offered as one stretch of time. */
+function ticked(id: string, done: boolean) {
+  const title = store.state?.objects.find((o) => o.id === id)?.title
+  const before = store.offer && Date.now() - store.offer.at < 20_000 ? store.offer.items.filter((i) => i.id !== id) : []
+  if (done && title) set({ offer: { items: [...before, { id, title }], at: Date.now() } })
+  else if (store.offer) set({ offer: before.length ? { ...store.offer, items: before } : null })
+}
+export const clearOffer = () => set({ offer: null })
 export function setDay(item: string, date: string, status: DayStatus, occurrence_id = '') {
   enqueue({ key: `h:${item}:${date}:${occurrence_id}`, path: `/habits/${item}/day`, body: { date, status, occurrence_id }, item, date, status, at: Date.now() })
+  if (date === store.state?.today) ticked(item, status === 'completed')
 }
 export function setTask(task: string, status: string) {
   enqueue({ key: 't:' + task, path: `/tasks/${task}`, body: { status }, task, at: Date.now() })
+  ticked(task, status === 'done')
 }
 export const taskStatus = (queue: Tick[], id: string) => queue.findLast((t) => t.task === id)?.body.status as string | undefined
 

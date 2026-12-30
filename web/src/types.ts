@@ -42,11 +42,12 @@ export type Calendar = { id: string; name: string; color: string; href: string |
 export type Conflict = { id: string; event_id: string; title: string; field: string; kept: string; discarded: string; at: string }
 export type TimeEntry = {
   id: string; object_id: string | null; category_id: string | null; started_at: string; ended_at: string | null; note: string; title: string | null
+  parts: { object_id: string | null; category_id: string | null; share: number; title?: string | null }[]; event_id: string | null; event_start: string | null
 }
 export type Settings = {
   morning_at: string; evening_at: string; quiet_from: string; quiet_to: string; day_start_hour: number; week_start: number
   max_nudges: number; morning_plan: boolean; evening: boolean; weekly_review: boolean; time_checkins: boolean; checkin_hours: number
-  comebacks: boolean; units: 'kg' | 'lb'; waking_minutes: number; onboarded: boolean; tz: string
+  comebacks: boolean; offer_time: boolean; units: 'kg' | 'lb'; waking_minutes: number; onboarded: boolean; tz: string
 }
 export type State = {
   rev: number; today: string; now: string; tz: string; settings: Settings; objects: Obj[]; links: Link[]; habits: Habit[]; goals: Goal[]

@@ -13,6 +13,7 @@ import { Search } from './Search'
 import { act, dismiss, start, undo, useStore } from './store'
 import { Button, Icon, Menu, Tips, usePhone } from './ui'
 import { EventPanel } from './EventPanel'
+import { Offer } from './Spent'
 import { CalendarPage, EventDialog } from './views/Calendar'
 import { HabitsPage } from './views/Habits'
 import { TimeDialog, TimePage, TimerDialog } from './views/Time'
@@ -99,8 +100,8 @@ function App() {
   )
 }
 
-const Toasts = ({ toasts }: { toasts: { id: number; text: string; undo?: boolean; bad?: boolean }[] }) => (
-  <div className="toasts" role="status" aria-live="polite">{toasts.map((t) => <div key={t.id} className={t.bad ? 'bad' : ''}><span>{t.text}</span>{t.undo && <button type="button" className="link" onClick={() => { dismiss(t.id); void undo() }}>Undo</button>}<Icon label="Dismiss" onClick={() => dismiss(t.id)}><X size={14} /></Icon></div>)}</div>
+const Toasts = ({ toasts }: { toasts: { id: number; text: string; undo?: boolean | (() => unknown); bad?: boolean }[] }) => (
+  <div className="toasts" role="status" aria-live="polite"><Offer />{toasts.map((t) => <div key={t.id} className={t.bad ? 'bad' : ''}><span>{t.text}</span>{t.undo && <button type="button" className="link" onClick={() => { dismiss(t.id); void (typeof t.undo === 'function' ? t.undo() : undo()) }}>Undo</button>}<Icon label="Dismiss" onClick={() => dismiss(t.id)}><X size={14} /></Icon></div>)}</div>
 )
 
 class Catch extends Component<{ children: ReactNode; close?: () => void; panel?: boolean }, { err?: Error }> {

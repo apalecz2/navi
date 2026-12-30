@@ -142,8 +142,8 @@ func (s *Store) measure(ctx context.Context, metric string, scope *string, from,
 		if scope != nil {
 			inScope = `(t.category_id = ?3 OR t.object_id IN (SELECT id FROM sub))`
 		}
-		q = `SELECT ifnull(sum((julianday(min(ifnull(t.ended_at, strftime('%Y-%m-%dT%H:%M:%SZ','now')), ?2)) - julianday(max(t.started_at, ?1))) * 1440), 0)
-FROM time_entries t WHERE t.started_at < ?2 AND ifnull(t.ended_at, '9999') > ?1 AND ` + inScope
+		q = `SELECT ifnull(sum((julianday(min(ifnull(t.ended_at, strftime('%Y-%m-%dT%H:%M:%SZ','now')), ?2)) - julianday(max(t.started_at, ?1))) * 1440 * t.weight), 0)
+FROM time_spans t WHERE t.started_at < ?2 AND ifnull(t.ended_at, '9999') > ?1 AND ` + inScope
 	case "tasks":
 		if scope != nil {
 			inScope = `t.id IN (SELECT id FROM sub)`

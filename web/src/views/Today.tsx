@@ -1,11 +1,12 @@
-import { ArrowRight, ChevronLeft, ChevronRight, MapPin, Plus } from 'lucide-react'
+import { ArrowRight, ChevronLeft, ChevronRight, MapPin, Plus, Shuffle } from 'lucide-react'
 import { Fragment, useState } from 'react'
 import { sayNow } from '../EventPanel'
-import { addDays, clock, colorOf, dur, index, longDay, mins, paint, relDay, wall, within } from '../lib'
+import { Planned } from '../Spent'
+import { addDays, clock, colorOf, dur, index, longDay, mins, paint, relDay, toUTC, wall, within } from '../lib'
 import { dayOf, HabitRow, isFlexible, isOpen, paused, startTimer, TaskAdd, TaskRow } from '../parts'
 import { go, open, openEvent, setQ, useLoc } from '../router'
 import { act, setDay, setTask, useQuery, useRange, useS } from '../store'
-import type { Habit, Instance, Note, Task, Tracker } from '../types'
+import type { Habit, Instance, Note, Task, TimeEntry, Tracker } from '../types'
 import { Button, Edit, Empty, Icon, useNow } from '../ui'
 import { DayStrip } from './Time'
 
@@ -79,6 +80,8 @@ export function Today() {
           <section aria-labelledby="h-time">
             <h2 id="h-time">Time</h2>
             {d.r && <DayStrip date={date} entries={d.r.time} />}
+            {d.r && <Planned r={d.r} />}
+            {isToday && d.r && <CatchUp time={d.r.time} />}
             {isToday && !s.timer && <QuickTimers />}
           </section>
           <Numbers date={date} />
@@ -177,6 +180,17 @@ function Schedule({ events, date }: { events: Instance[]; date: string }) {
 function NowLine({ now, next }: { now: number; next?: Instance }) {
   const s = useS()
   return <li className="nowrow"><time>{clock(wall(now, s.tz))}</time><i /><span>{next ? `Free for ${dur(Math.ceil((Date.parse(next.starts_at) - now) / 6e4))}` : 'Nothing more today'}</span></li>
+}
+
+/** A stretch with no record is an offer, not a hole: tap what went into it. */
+function CatchUp({ time }: { time: TimeEntry[] }) {
+  const s = useS()
+  const now = useNow()
+  if (s.timer) return null
+  const last = Math.max(0, ...time.map((t) => (t.ended_at ? Date.parse(t.ended_at) : now)))
+  const from = last || toUTC(`${s.today}T${s.settings.morning_at}`, s.tz)
+  if (now - from < 20 * 6e4) return null
+  return <Button small tip="Tap what you did, roughly. It is split up for you." onClick={() => setQ({ time: 'new', mix: '1', a: wall(from, s.tz), b: wall(now, s.tz) })}><Shuffle size={14} />Fill in since {clock(wall(from, s.tz))}</Button>
 }
 
 function QuickTimers() {

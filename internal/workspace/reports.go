@@ -137,11 +137,13 @@ func (s *Service) timeSums(ctx context.Context, from, to string) (map[string]flo
 		if y.After(b) {
 			y = b
 		}
-		id := ""
-		if e.CategoryID != nil {
-			id = *e.CategoryID
-		}
-		sum[id] += y.Sub(x).Minutes()
+		e.Split(func(_, category *string, part float64) {
+			id := ""
+			if category != nil {
+				id = *category
+			}
+			sum[id] += y.Sub(x).Minutes() * part
+		})
 	}
 	return sum, nil
 }
@@ -355,10 +357,12 @@ func (s *Service) estimates(ctx context.Context) (est, act float64, n int, err e
 	}
 	spent := map[string]float64{}
 	for _, e := range entries {
-		if e.ObjectID != nil {
-			a, b := e.Span(s.Now())
-			spent[*e.ObjectID] += b.Sub(a).Minutes()
-		}
+		a, b := e.Span(s.Now())
+		e.Split(func(object, _ *string, part float64) {
+			if object != nil {
+				spent[*object] += b.Sub(a).Minutes() * part
+			}
+		})
 	}
 	for _, t := range tasks {
 		if t.Status == "done" && t.EstimateMinutes != nil && spent[t.ID] > 0 {

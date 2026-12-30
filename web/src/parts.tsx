@@ -5,7 +5,7 @@ import { sayRepeat } from './repeat'
 import { wall, clock, colorOf, containers, dur, entryMinutes, index, isContainer, nowIn, pathOf, plural, relDay, relDayIn } from './lib'
 import { go, open, setQ } from './router'
 import { act, setDay, setTask, taskStatus, useRange, useS, useStore } from './store'
-import type { Habit, HabitDay, Obj, ObjType, State, Step, StepLog, Task } from './types'
+import type { Habit, HabitDay, Obj, ObjType, State, Step, StepLog, Task, TimeEntry } from './types'
 import { Icon, Menu, Tick, useNow } from './ui'
 
 export const typeName: Record<ObjType, string> = { area: 'Area', project: 'Project', habit: 'Habit', task: 'Task', goal: 'Goal', note: 'Note', tracker: 'Tracker', text: 'Text', shape: 'Shape', view: 'View', shortcut: 'Shortcut' }
@@ -170,7 +170,11 @@ export function TaskAdd({ parent, status, today, autoFocus, placeholder = 'Add a
 export const startTimer = (b: { object_id?: string; category_id?: string; note?: string }) => act('POST', '/timer', b, { done: 'Timer started' })
 export const stopTimer = () => act('POST', '/timer/stop', {}, { done: 'Time logged' })
 
-export function entryName(s: State, e: { object_id: string | null; category_id: string | null; note: string; title?: string | null }) {
+export function entryName(s: State, e: { object_id: string | null; category_id: string | null; note: string; title?: string | null; parts?: TimeEntry['parts'] }) {
+  if (!e.note && e.parts?.length) {
+    const names = e.parts.map((p) => p.title || s.categories.find((c) => c.id === p.category_id)?.name || 'Untitled')
+    return names.length > 3 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(', ').replace(/, ([^,]*)$/, ' and $1')
+  }
   return e.note || e.title || (e.object_id && index(s.objects).by.get(e.object_id)?.title) || s.categories.find((c) => c.id === e.category_id)?.name || 'Untitled'
 }
 

@@ -1,7 +1,7 @@
 import { Archive, ArrowUpRight, CalendarPlus, Pencil, Plus, X } from 'lucide-react'
 import { Suspense, useState } from 'react'
 import { HabitExtras, PrioritySelect, readWhen, StepsEditor, WhenPicker, writeWhen } from './forms'
-import { addDays, clock, containers, dur, entryMinutes, index, isContainer, monthDay, pathOf, plural, relDay, wall, within } from './lib'
+import { addDays, clock, containers, dur, index, isContainer, minutesOn, monthDay, pathOf, plural, relDay, wall, within } from './lib'
 import { openObject, TaskAdd, toTask, TypeIcon, typeName } from './parts'
 import { HabitView, TaskView } from './Doing'
 import { part } from './load'
@@ -146,7 +146,7 @@ function TaskDetail({ t }: { t: Task }) {
   const save = (b: object) => act('PATCH', `/tasks/${t.id}`, b)
   const from = addDays(s.today, -60)
   const r = useRange(from, s.today)
-  const spent = (r?.time ?? []).filter((e) => e.object_id === t.id).reduce((n, e) => n + entryMinutes(e), 0)
+  const spent = (r?.time ?? []).reduce((n, e) => n + minutesOn(e, t.id), 0)
   return <>
     <Field label="Status" row><select value={t.status} onChange={(e) => save({ status: e.target.value })}>{[['backlog', 'Someday'], ['todo', 'To do'], ['doing', 'Doing'], ['waiting', 'Waiting'], ['done', 'Done'], ['dropped', 'Dropped']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
     <Field label="Due" row><Moment kind="both" clear label="Due" placeholder="No date. Try fri 2pm" value={(t.due_on ?? '') + (t.due_time ? 'T' + t.due_time : '')} set={(v) => save({ due_on: v.slice(0, 10), due_time: v.slice(11) })} /></Field>

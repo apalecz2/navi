@@ -1,6 +1,6 @@
 import { Bell, Check, Clock, Flag, Folder, Hourglass, Play, Repeat, SkipForward, Square, Undo2 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { addDays, clock, colorOf, dur, entryMinutes, index, pathOf, plural, relDay, shortDay, toUnit } from './lib'
+import { addDays, clock, colorOf, dur, index, minutesOn, pathOf, plural, relDay, shortDay, toUnit } from './lib'
 import { dayOf, openObject, startTimer, stepDone, stopTimer, TypeIcon, useTaskStatus } from './parts'
 import { sayReminder, sayRepeat } from './repeat'
 import { go, useLoc } from './router'
@@ -59,7 +59,7 @@ const TimerButton = ({ id }: { id: string }) => {
 export function TaskView({ t }: { t: Task }) {
   const s = useS()
   const r = useRange(addDays(s.today, -60), s.today)
-  const spent = (r?.time ?? []).filter((e) => e.object_id === t.id).reduce((n, e) => n + entryMinutes(e), 0)
+  const spent = (r?.time ?? []).reduce((n, e) => n + minutesOn(e, t.id), 0)
   const status = useTaskStatus(t)
   const done = status === 'done' || status === 'dropped'
   const late = !done && !!t.due_on && t.due_on < s.today

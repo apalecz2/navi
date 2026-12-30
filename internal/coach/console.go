@@ -190,6 +190,20 @@ func (c *Coach) button(ctx context.Context, p []string) (transport.Reply, error)
 			}
 		}
 		return list(date, "All done")
+	case "p1": // the day went as planned
+		got, err := c.ws.LogDay(ctx, id)
+		if err != nil {
+			return bad, err
+		}
+		total := time.Duration(0)
+		for _, e := range got {
+			a, b := e.Span(time.Now())
+			total += b.Sub(a)
+		}
+		if len(got) == 0 {
+			return transport.Reply{Toast: "Already logged", Body: "That is all logged already."}, nil
+		}
+		return transport.Reply{Toast: "Logged", Body: "Logged " + workspace.Minutes(int(total.Minutes())) + " from your calendar."}, nil
 	case "g":
 		from, err1 := strconv.ParseInt(id, 10, 64)
 		to, err2 := strconv.ParseInt(arg(3), 10, 64)

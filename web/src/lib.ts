@@ -73,6 +73,13 @@ export const nowIn = (tz: string) => { const w = wall(Date.now(), tz); return [w
 
 /** The workspace day an instant belongs to: 1 am still counts as last night. */
 export const logicalDay = (utc: string, s: State) => wall(Date.parse(utc) - s.settings.day_start_hour * 36e5, s.tz).slice(0, 10)
+/** What a block held, with the fraction of it each thing took. */
+export function blockParts(e: TimeEntry) {
+  const n = e.parts.reduce((a, p) => a + p.share, 0)
+  return e.parts.length ? e.parts.map((p) => ({ ...p, part: p.share / n })) : [{ object_id: e.object_id, category_id: e.category_id, title: e.title, share: 1, part: 1 }]
+}
+/** Minutes of a block that went on one thing. */
+export const minutesOn = (e: TimeEntry, id: string) => entryMinutes(e) * blockParts(e).reduce((n, p) => n + (p.object_id === id ? p.part : 0), 0)
 export const entryMinutes = (e: TimeEntry, now = Date.now()) => Math.max(0, ((e.ended_at ? Date.parse(e.ended_at) : now) - Date.parse(e.started_at)) / 6e4)
 
 // --- colour ------------------------------------------------------------------

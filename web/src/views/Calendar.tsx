@@ -69,12 +69,12 @@ function useSwipe(box: React.RefObject<HTMLDivElement | null>, col: number) {
   useEffect(() => {
     const b = box.current
     if (!b || !col) return
-    let mode: '' | 'own' | 'up' | 'across' | 'rest' = '', x = 0, y = 0, way = 0, prev = 0
+    let mode: '' | 'own' | 'up' | 'across' | 'rest' = '', x = 0, y = 0, way = 0, prev = 0, peak = 0, turn = 0
     let idle: ReturnType<typeof setTimeout>, back: ReturnType<typeof setTimeout>
     const settle = () => {
       const at = b.scrollLeft / col, i = Math.floor(at + 0.01), part = at - i
-      // A quarter of a day in the direction of travel is enough to go on to the next.
-      const to = part < 0.02 ? i : way > 0 ? (part > 0.25 ? i + 1 : i) : part < 0.75 ? i : i + 1
+      // A little way in the direction of travel is enough to go on to the next.
+      const to = part < 0.02 ? i : way > 0 ? (part > 0.12 ? i + 1 : i) : part < 0.88 ? i : i + 1
       b.scrollTo({ left: to * col, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
       clearTimeout(back)
       back = setTimeout(() => { b.style.scrollSnapType = '' }, 500)
@@ -83,23 +83,30 @@ function useSwipe(box: React.RefObject<HTMLDivElement | null>, col: number) {
       if (e.ctrlKey) return
       clearTimeout(idle)
       if (!mode && (e.deltaMode || (!e.deltaX && Math.abs(e.deltaY) >= 50))) mode = 'own'
-      idle = setTimeout(() => { if (mode === 'across') settle(); mode = ''; x = y = 0 }, 110)
+      idle = setTimeout(() => { if (mode === 'across') settle(); mode = ''; x = y = peak = turn = 0 }, 140)
       if (mode === 'own') return
       e.preventDefault()
-      const dx = e.deltaX, dy = e.deltaY
+      const dx = e.deltaX, dy = e.deltaY, wide = Math.abs(dx), tall = Math.abs(dy)
+      let go = dx
       x += dx; y += dy
-      if (!mode && Math.abs(x) > 45 && Math.abs(x) > 2 * Math.abs(y)) mode = 'across'
+      if (!mode && Math.abs(x) > 16 && Math.abs(x) > 1.4 * Math.abs(y)) { mode = 'across'; go = x }
       else if (!mode && Math.abs(y) > 12 && Math.abs(y) > Math.abs(x)) mode = 'up'
-      // The last of the glide is not waited for; a fresh push starts it again.
-      if (mode === 'rest' && Math.abs(dx) > prev + 8) mode = 'across'
+      // Turning a corner part way is meant too, once it has clearly turned.
+      const against = mode === 'up' ? wide > 2 * tall : mode === 'across' || mode === 'rest' ? tall > 2 * wide && tall > 3 : false
+      turn = against ? turn + Math.max(wide, tall) : 0
+      if (turn > 24) { if (mode === 'across') settle(); mode = mode === 'up' ? 'across' : 'up'; turn = peak = 0 }
+      // While it comes to rest, any fresh push takes over again.
+      if (mode === 'rest' && (wide > prev + 2 || dx * way < 0)) { mode = 'across'; peak = 0 }
       if (mode === 'across') {
         clearTimeout(back)
         b.style.scrollSnapType = 'none'
-        way = dx || way
-        b.scrollLeft += dx
-        if (Math.abs(dx) < 5 && prev > Math.abs(dx)) { mode = 'rest'; settle() }
-      } else if (mode !== 'rest') b.scrollTop += dy
-      prev = Math.abs(dx)
+        way = go || way
+        b.scrollLeft += go
+        peak = Math.max(peak, wide)
+        // The end of a fast swipe's glide is not waited for. A slow one stays with the hand.
+        if (peak >= 20 && wide < 4 && wide <= prev) { mode = 'rest'; settle() }
+      } else if (mode === 'up') b.scrollTop += dy
+      prev = wide
     }
     b.addEventListener('wheel', wheel, { passive: false })
     return () => { b.removeEventListener('wheel', wheel); clearTimeout(idle); clearTimeout(back); b.style.scrollSnapType = '' }

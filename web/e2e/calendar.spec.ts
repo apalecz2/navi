@@ -99,18 +99,23 @@ test('days move only on a clear swipe across, and come to rest on a whole one', 
   await page.mouse.move(box.x + 400, box.y + 300)
   const push = async (dx: number, dy: number, n: number) => { for (let i = 0; i < n; i++) await page.mouse.wheel(dx, dy) }
   const was = await at()
-  // Down the hours with the drift a hand has, then a sideways nudge.
+  // Down the hours with the drift a hand has, then a slip sideways.
   await push(6, 14, 10)
   await page.waitForTimeout(300)
-  await push(8, 1, 4)
+  await push(3, 1, 4)
   await page.waitForTimeout(700)
   let now = await at()
   expect(now.x).toBe(was.x)
   expect(now.y).toBeGreaterThan(was.y + 100)
-  // Meant: a bit past the first day is enough to land on the next.
-  await push(30, 2, Math.ceil((was.col * 0.45) / 30) + 1)
+  // Meant: a slow, short swipe stays with the hand, then lands on the next day.
+  await push(4, 0, Math.ceil((was.col * 0.2) / 4))
+  expect((await at()).x - was.x).toBeGreaterThan(was.col * 0.12)
   await expect.poll(async () => Math.abs((await at()).x - was.x - was.col)).toBeLessThan(2)
   await page.waitForTimeout(700)
   now = await at()
   expect(Math.abs(now.x - was.x - was.col)).toBeLessThan(2)
+  // And straight back out of it, even while still scrolling down.
+  await push(0, 12, 6)
+  await push(-12, 1, Math.ceil((was.col * 0.3) / 12) + 3)
+  await expect.poll(async () => Math.abs((await at()).x - was.x)).toBeLessThan(2)
 })

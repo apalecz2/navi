@@ -248,7 +248,7 @@ small.cue { display: block; color: var(--ink2); } .stepedit .cue { grid-column: 
 .stepedit { align-items: start; } .stepedit textarea { overflow: hidden; resize: none; min-height: 38px; } .stepedit .handle { padding-top: 12px; }
 
 /* --- the calendar, sideways --- */
-.page.calendar { padding: 18px 18px 16px; } .calgrid { scroll-snap-type: x mandatory; scroll-padding: 60px 0 0 58px; overscroll-behavior-x: contain; } .calhead > div { scroll-snap-align: start; }
+.page.calendar { padding: 18px 18px 16px; } .calgrid { scroll-snap-type: x proximity; scroll-padding: 60px 0 0 58px; overscroll-behavior-x: contain; } .calgrid.one { scroll-snap-type: x mandatory; } .calhead > div { scroll-snap-align: start; }
 .calhead > span { position: sticky; left: 0; background: var(--surface); z-index: 1; } .calgrid.one .event { font-size: 14px; }
 .nowbar { background: var(--bad); } .nowbar::before { content: ''; position: absolute; left: -4px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--bad); } .nowacross { position: absolute; left: 0; right: 0; height: 1px; background: var(--bad); opacity: .3; pointer-events: none; z-index: 1; }
 .event { overflow: clip; } .event b { font-weight: 600; } .lbl { display: block; position: sticky; top: calc(var(--head) + 3px); } .event:not(.short) b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 2); overflow-wrap: anywhere; }

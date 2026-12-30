@@ -328,7 +328,6 @@ func (s *Service) UpdateEvent(ctx context.Context, id, original string, in Event
 	if err != nil {
 		return e, err
 	}
-	was := e
 	if original == "" || e.RRule == "" {
 		if err := s.applyEvent(ctx, &e, in); err != nil {
 			return e, err
@@ -356,9 +355,7 @@ func (s *Service) UpdateEvent(ctx context.Context, id, original string, in Event
 		e.Overrides = append(e.Overrides, store.EventOverride{OriginalStart: key, Title: one.Title, StartsAt: one.StartsAt, EndsAt: one.EndsAt, Location: one.Location, Notes: one.Notes})
 	}
 	e.Dirty = true
-	if e, err = s.st.PutEvent(ctx, e); err == nil {
-		err = s.rekey(ctx, was, e)
-	}
+	e, err = s.st.PutEvent(ctx, e)
 	s.eventChanged(err)
 	return e, err
 }
@@ -396,37 +393,6 @@ func (s *Service) Appearance(ctx context.Context, id, original string) (Instance
 	}
 	err = s.fillDone(ctx, all[i:i+1])
 	return all[i], err
-}
-
-// rekey keeps links with their appearance when a whole event moves, or starts or
-// stops repeating.
-func (s *Service) rekey(ctx context.Context, was, is store.Event) error {
-	if was.StartsAt == is.StartsAt && (was.RRule == "") == (is.RRule == "") {
-		return nil
-	}
-	loc, err := time.LoadLocation(is.TZ)
-	if err != nil {
-		loc = time.UTC
-	}
-	a, _ := domain.ParseTime(was.StartsAt)
-	b, _ := domain.ParseTime(is.StartsAt)
-	a, b = a.In(loc), b.In(loc)
-	day := func(t time.Time) time.Time { return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC) }
-	days := int(day(b).Sub(day(a)).Hours() / 24)
-	return s.st.MoveEventKeys(ctx, is.ID, func(k string) string {
-		if is.RRule == "" {
-			return ""
-		}
-		if k == "" {
-			return is.StartsAt
-		}
-		t, err := domain.ParseTime(k)
-		if err != nil {
-			return k
-		}
-		t = t.In(loc)
-		return domain.FormatTime(time.Date(t.Year(), t.Month(), t.Day()+days, b.Hour(), b.Minute(), b.Second(), 0, loc))
-	})
 }
 
 // DeleteEvent removes an event, or one repeat of it. The row stays as a marker

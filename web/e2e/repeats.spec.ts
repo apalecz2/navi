@@ -34,6 +34,12 @@ test('the add form fills itself in from the name, and can be set by hand', async
   await due.fill('gibberish')
   await due.press('Enter')
   await expect(page.getByText('That is not a time I know')).toBeVisible()
+  const long = 'some day after the very long meeting about nothing much in particular'
+  await due.fill(long)
+  await due.press('Home')
+  await due.press('End')
+  await page.waitForTimeout(150)
+  await expect(due, 'typing past the edge of the box keeps the text').toHaveValue(long)
   await due.press('Escape')
   await expect(due).toHaveValue(/2:30pm/)
   await panel.getByRole('button', { name: 'Remove the reminder that day at 9:00am' }).click()

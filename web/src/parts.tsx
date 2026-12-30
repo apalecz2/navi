@@ -143,7 +143,7 @@ export function TaskRow({ t, where, extra }: { t: Task; where?: boolean; extra?:
   )
 }
 
-export function TaskAdd({ parent, status, today, autoFocus, placeholder = 'Add a task' }: { parent?: string | null; status?: string; today?: boolean; autoFocus?: boolean; placeholder?: string }) {
+export function TaskAdd({ parent, status, today, due, autoFocus, placeholder = 'Add a task' }: { parent?: string | null; status?: string; today?: boolean; due?: string; autoFocus?: boolean; placeholder?: string }) {
   const s = useS()
   const [v, setV] = useState('')
   const c = capture(v, ...nowIn(s.tz))
@@ -154,7 +154,7 @@ export function TaskAdd({ parent, status, today, autoFocus, placeholder = 'Add a
     if (!title) return
     const keep = v
     setV('')
-    const ok = await act('POST', '/objects', { type: 'task', title, task: { ...task, ...(status ? { status } : {}), ...(today && !task.due_on ? { focus_on: s.today } : {}) }, place: { parent_id: spot?.o.id ?? parent ?? null } })
+    const ok = await act('POST', '/objects', { type: 'task', title, task: { ...task, ...(status ? { status } : {}), ...(today && !task.due_on ? { focus_on: s.today } : {}), ...(due && !task.due_on ? { due_on: due } : {}) }, place: { parent_id: spot?.o.id ?? parent ?? null } })
     if (!ok) setV(keep)
   }
   return (

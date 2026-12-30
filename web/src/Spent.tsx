@@ -1,7 +1,7 @@
 import { Check, Link2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { sayNow } from './EventPanel'
-import { blockParts, catOf, clock, dur, index, paint, wall } from './lib'
+import { about, blockParts, catOf, clock, dur, index, paint, wall } from './lib'
 import { Finder, isOpen, stopTimer, TypeIcon } from './parts'
 import { act, clearOffer, toast, useRange, useS, useStore } from './store'
 import type { Instance, Range, State, TimeEntry } from './types'
@@ -59,7 +59,7 @@ export function Mix({ parts, set, minutes, near }: { parts: Part[]; set: (p: Par
         <li key={p.object ?? p.category}>
           <span className="mixname">{p.object ? <TypeIcon type={ix.by.get(p.object)?.type ?? 'task'} /> : <i className="dot" style={{ background: paint(catOf(s.categories, p.category)?.color) }} />}{name(p)}</span>
           <Segments label={`How much of it was ${name(p)}`} value={String(p.share)} set={(v) => set(parts.map((x, k) => (k === i ? { ...x, share: +v } : x)))} options={[['1', 'A little'], ['2', 'Some'], ['4', 'Most']]} />
-          <small>{parts.length > 1 && minutes > 0 ? `about ${dur(Math.max(5, Math.round((minutes * p.share) / total / 5) * 5))}` : ''}</small>
+          <small>{parts.length > 1 && minutes > 0 ? about((minutes * p.share) / total) : ''}</small>
           <Icon label={`Take out ${name(p)}`} onClick={() => set(parts.filter((_, k) => k !== i))}><X size={14} /></Icon>
         </li>))}</ul>}
       <p className="dim">{parts.length ? 'Tap anything else you did.' : 'Tap everything you did, in any order. You do not need to know when.'}</p>

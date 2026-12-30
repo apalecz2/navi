@@ -268,3 +268,7 @@ small.cue { display: block; color: var(--ink2); } .stepedit .cue { grid-column: 
 .offer { flex-wrap: wrap; } .toasts > .offer { background: var(--surface); color: var(--ink); border: 1px solid var(--line2); justify-self: center; } .offer > span { max-width: 300px; overflow-wrap: anywhere; } .offer .chip svg { flex: none; } .offer input { width: 76px; min-height: 32px; } .offer .inline { gap: 6px; } .toasts .offer .icon { color: var(--ink2); }
 @media (max-width: 760px) { .toasts > .offer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; } .offer > .chips { grid-column: 1 / -1; grid-row: 2; } }
 .planned .all { border-color: var(--ink); }
+
+/* --- the board's days --- */
+.page.wide .pagehead .daynav { flex-wrap: wrap; gap: 8px; } .daypick { width: 168px; } .daypick.set input { font-weight: 600; } .daypick.set .moment { border-color: var(--ink); }
+@media (max-width: 760px) { .page.wide .daynav { width: 100%; } .daypick, .daynav .scope { flex: 1 1 140px; width: auto; min-width: 0; } }

@@ -1,21 +1,36 @@
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { addDays, colorOf, daysBetween, dur, index, monthDay, plural, pathOf, relDay, weekOf, within } from '../lib'
+import { addDays, colorOf, daysBetween, dur, index, logicalDay, monthDay, plural, pathOf, relDay, relDayIn, weekOf, within } from '../lib'
 import { isOpen, openObject, TaskAdd, TaskRow, TypeIcon, typeName } from '../parts'
 import { open, setQ, useLoc } from '../router'
 import { act, useQuery, useS } from '../store'
 import type { Goal, Note, Review, State, Task, TaskStatus } from '../types'
 import { Button, Icon, Segments } from '../ui'
+import { Moment } from '../when'
 import { TimeBars } from './Time'
 
 const columns: [TaskStatus, string][] = [['backlog', 'Someday'], ['todo', 'To do'], ['doing', 'Doing'], ['waiting', 'Waiting'], ['done', 'Done']]
 const tasksIn = (s: State, scope: string | null) => { const ids = within(index(s.objects), scope); return ids ? s.tasks.filter((t) => ids.has(t.id)) : s.tasks }
 const order = (a: Task, b: Task) => b.priority - a.priority || (a.due_on ?? '9999').localeCompare(b.due_on ?? '9999') || a.created_at.localeCompare(b.created_at)
 
-export function Board({ scope, compact }: { scope: string | null; compact?: boolean }) {
+/** Which tasks belong to a stretch: today and this week keep what is overdue in sight. */
+export function inWhen(t: Task, on: string | null, s: State): boolean {
+  if (!on) return true
+  if (on === s.today) on = 'today'
+  const end = on === 'week' ? addDays(weekOf(s.today, s.settings.week_start), 6) : on === 'today' ? s.today : on
+  const from = on === 'week' ? weekOf(s.today, s.settings.week_start) : end
+  if (on === 'none') return !t.due_on && !t.focus_on
+  if (!isOpen(t)) { const d = t.completed_at ? logicalDay(t.completed_at, s) : ''; return d >= from && d <= end }
+  const days = [t.due_on, t.focus_on].filter((d): d is string => !!d)
+  return on === 'today' || on === 'week' ? t.status === 'doing' || days.some((d) => d <= end) : days.includes(on)
+}
+
+export function Board({ scope, on = null, compact }: { scope: string | null; on?: string | null; compact?: boolean }) {
   const s = useS()
   const [over, setOver] = useState<string | null>(null)
-  const tasks = tasksIn(s, scope)
+  const tasks = tasksIn(s, scope).filter((t) => inWhen(t, on, s))
+  // Something added here should stay here, so it gets the day that is on show.
+  const due = on === 'week' ? addDays(weekOf(s.today, s.settings.week_start), 6) : on && on > '0' && on < 'a' ? on : undefined
   const cut = addDays(s.today, -14)
   const box = useRef<HTMLDivElement>(null)
   // Narrow screens show one column at a time: start on what is to do, not on someday.
@@ -30,7 +45,7 @@ export function Board({ scope, compact }: { scope: string | null; compact?: bool
             onDrop={(e) => { setOver(null); const id = e.dataTransfer.getData('navi/task'); if (id) void act('PATCH', `/tasks/${id}`, { status: k }) }}>
             <h3>{name} <small>{list.length}</small></h3>
             <div>{list.slice(0, 60).map((t) => <div key={t.id} className="bcard" draggable onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData('navi/task', t.id) }}><TaskRow t={t} where={!compact && !scope} /></div>)}</div>
-            {k !== 'done' && <TaskAdd parent={scope} status={k} placeholder="Add" />}
+            {k !== 'done' && <TaskAdd parent={scope} status={k} today={on === 'today'} due={due} placeholder={on === 'today' ? 'Add for today' : due ? `Add, due ${relDayIn(due, s.today)}` : 'Add'} />}
           </section>
         )
       })}
@@ -41,10 +56,23 @@ export function Board({ scope, compact }: { scope: string | null; compact?: bool
 export function BoardPage() {
   const s = useS()
   const { q } = useLoc()
-  const scope = q.get('scope')
+  const scope = q.get('scope'), on = q.get('on')
+  // The board opens the way it was left.
+  useEffect(() => {
+    if (scope || on) return
+    const [a, b] = (localStorage.getItem('navi.board') ?? '|').split('|')
+    if (a && index(s.objects).by.has(a) || b) setQ({ scope: a && index(s.objects).by.has(a) ? a : null, on: b || null }, true)
+  }, [])
+  const first = useRef(true)
+  useEffect(() => { if (first.current) { first.current = false; return } localStorage.setItem('navi.board', `${scope ?? ''}|${on ?? ''}`) }, [scope, on])
+  const day = on && on < 'a' ? on : ''
+  const left = tasksIn(s, scope).filter((t) => isOpen(t) && inWhen(t, on, s)).length
   return (
-    <div className="page wide"><header className="pagehead"><div><h1>{scope ? index(s.objects).by.get(scope)?.title : 'Tasks'}</h1></div><ScopePicker /></header>
-      <Board scope={scope} />
+    <div className="page wide"><header className="pagehead"><div><h1>{scope ? index(s.objects).by.get(scope)?.title : 'Tasks'}</h1></div>
+      <div className="daynav"><Segments label="Which days" value={day ? 'day' : on ?? 'all'} set={(v) => setQ({ on: v === 'all' ? null : v })} options={[['all', 'All'], ['today', 'Today', 'Due or picked for today, and anything overdue'], ['week', 'This week', 'Due by the end of this week, and anything overdue'], ['none', 'No date', 'Tasks with no day at all']]} />
+        <span className={'daypick' + (day ? ' set' : '')}><Moment kind="date" clear label="A day" placeholder="Pick a day" value={day} set={(d) => setQ({ on: d || null })} /></span><ScopePicker /></div></header>
+      {left === 0 && on && <p className="dim">Nothing left for {day ? relDayIn(day, s.today) : { today: 'today', week: 'this week' }[on] ?? 'that filter'}. <button type="button" className="link" onClick={() => setQ({ on: null })}>Show every day</button></p>}
+      <Board scope={scope} on={on} />
       <section><h2>Burndown</h2><Burndown scope={scope} wide /></section>
     </div>
   )

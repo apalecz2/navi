@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { addDays, blockParts, clock, clockShort, dur, entryMinutes, index, logicalDay, monthDay, paint, pathOf, plural, range, shortDay, toUTC, wall, weekday, weekOf, within } from '../lib'
+import { about, addDays, blockParts, clock, clockShort, dur, entryMinutes, index, logicalDay, monthDay, paint, pathOf, plural, range, shortDay, toUTC, wall, weekday, weekOf, within } from '../lib'
 import { entryName, isOpen, stopTimer, TypeIcon } from '../parts'
 import { setQ, useLoc } from '../router'
 import { act, useQuery, useRange, useS } from '../store'
@@ -14,7 +14,7 @@ const bounds = (date: string, s: State) => {
   return [toUTC(`${date}T${h}:00`, s.tz), toUTC(`${addDays(date, 1)}T${h}:00`, s.tz)]
 }
 /** A block in words. A mixed one gives each thing its share, as the estimate it is. */
-const say = (s: State, e: TimeEntry, m: number) => (e.parts.length ? blockParts(e).map((p) => `${p.title ?? s.categories.find((c) => c.id === p.category_id)?.name}: about ${dur(m * p.part)}`).join('\n') : dur(m))
+const say = (s: State, e: TimeEntry, m: number) => (e.parts.length ? blockParts(e).map((p) => `${p.title ?? s.categories.find((c) => c.id === p.category_id)?.name}: ${about(m * p.part)}`).join('\n') : dur(m))
 
 /** One day as a bar from day start to day start. Press an empty stretch to fill it in. */
 export function DayStrip({ date, entries, label }: { date: string; entries: TimeEntry[]; label?: string }) {

@@ -440,6 +440,9 @@ func (s *Store) PutEvent(ctx context.Context, e Event) (Event, error) {
 		base = string(e.Base)
 	}
 	err = s.wtx(ctx, func(tx *sql.Tx) error {
+		if err := moveKeysTx(ctx, tx, e); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO events (`+eventRowCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT (id) DO UPDATE SET title = excluded.title, starts_at = excluded.starts_at, ends_at = excluded.ends_at, all_day = excluded.all_day, tz = excluded.tz,
   rrule = excluded.rrule, exdates = excluded.exdates, location = excluded.location, notes = excluded.notes, reminders = excluded.reminders,
@@ -506,31 +509,63 @@ SELECT ?, ?, id, ? FROM objects WHERE id = ? AND archived_at IS NULL ON CONFLICT
 	})
 }
 
-// MoveEventKeys renames the appearances of an event that links and logged time
-// name, for when the event itself moved.
-func (s *Store) MoveEventKeys(ctx context.Context, eventID string, to func(string) string) error {
-	return s.wtx(ctx, func(tx *sql.Tx) error {
-		for _, t := range [][2]string{{"event_links", "original_start"}, {"time_entries", "event_start"}} {
-			keys, err := collect(ctx, tx, func(k *string) []any { return []any{k} }, `SELECT DISTINCT `+t[1]+` FROM `+t[0]+` WHERE event_id = ? AND `+t[1]+` IS NOT NULL`, eventID)
-			if err != nil {
-				return err
-			}
-			// Through a name nothing else has, so a move by one week does not run
-			// one appearance into the next.
-			for _, mark := range []string{"~", ""} {
-				for _, k := range keys {
-					from, next := k, "~"+to(k)
-					if mark == "" {
-						from, next = next, to(k)
-					}
-					if _, err := tx.ExecContext(ctx, `UPDATE OR REPLACE `+t[0]+` SET `+t[1]+` = ? WHERE event_id = ? AND `+t[1]+` = ?`, next, eventID, from); err != nil {
-						return fmt.Errorf("store: move event keys: %w", err)
-					}
+// moveKeysTx keeps links and logged time with their appearance when a whole
+// event moves, or starts or stops repeating, whichever calendar did it.
+func moveKeysTx(ctx context.Context, tx dbtx, is Event) error {
+	var start, rule string
+	err := tx.QueryRowContext(ctx, `SELECT starts_at, rrule FROM events WHERE id = ?`, is.ID).Scan(&start, &rule)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && start == is.StartsAt && (rule == "") == (is.RRule == "") {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("store: move event keys: %w", err)
+	}
+	loc, err := time.LoadLocation(is.TZ)
+	if err != nil {
+		loc = time.UTC
+	}
+	a, errA := domain.ParseTime(start)
+	b, errB := domain.ParseTime(is.StartsAt)
+	if err := errors.Join(errA, errB); err != nil {
+		return err
+	}
+	a, b = a.In(loc), b.In(loc)
+	day := func(t time.Time) time.Time { return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC) }
+	days := int(day(b).Sub(day(a)).Hours() / 24)
+	to := func(k string) string {
+		if is.RRule == "" {
+			return ""
+		}
+		if k == "" {
+			return is.StartsAt
+		}
+		t, err := domain.ParseTime(k)
+		if err != nil {
+			return k
+		}
+		t = t.In(loc)
+		return domain.FormatTime(time.Date(t.Year(), t.Month(), t.Day()+days, b.Hour(), b.Minute(), b.Second(), 0, loc))
+	}
+	for _, t := range [][2]string{{"event_links", "original_start"}, {"time_entries", "event_start"}} {
+		keys, err := collect(ctx, tx, func(k *string) []any { return []any{k} }, `SELECT DISTINCT `+t[1]+` FROM `+t[0]+` WHERE event_id = ? AND `+t[1]+` IS NOT NULL`, is.ID)
+		if err != nil {
+			return err
+		}
+		// Through a name nothing else has, so a move by one day does not run one
+		// appearance into the next.
+		for _, pass := range []string{"out", "in"} {
+			for _, k := range keys {
+				from, next := k, "~"+k
+				if pass == "in" {
+					from, next = "~"+k, to(k)
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE OR REPLACE `+t[0]+` SET `+t[1]+` = ? WHERE event_id = ? AND `+t[1]+` = ?`, next, is.ID, from); err != nil {
+					return fmt.Errorf("store: move event keys: %w", err)
 				}
 			}
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // SyncConflict is a value that lost a merge, kept so it can be seen.

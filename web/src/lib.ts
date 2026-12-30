@@ -66,6 +66,8 @@ export function dur(m: number): string {
   if (m < 60) return `${m}m`
   return m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m / 60}h`
 }
+/** An estimate, said like one: to the nearest five minutes. */
+export const about = (m: number) => `about ${dur(Math.max(5, Math.round(m / 5) * 5))}`
 export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`
 
 /** The owner's clock right now, as a date and a time. */

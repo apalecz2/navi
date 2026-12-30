@@ -83,7 +83,14 @@ export function Moment({ kind, value, set, min, max, label, timed, clear, requir
     if (!at) return
     pop.current?.showPopover?.()
     const away = (e: Event) => { const n = e.target as Node; if (!pop.current?.contains(n) && !box.current?.contains(n)) { typed(); shut() } }
-    const moved = (e: Event) => { if (!pop.current?.contains(e.target as Node)) shut() }
+    // Only a scroll that carries the box away closes the picker; a long text
+    // scrolling inside the box does not, and what was typed is kept either way.
+    const was = box.current!.getBoundingClientRect()
+    const moved = (e: Event) => {
+      if (!(e.target as Node).contains(box.current) || e.target === box.current) return
+      const r = box.current!.getBoundingClientRect()
+      if (Math.abs(r.top - was.top) + Math.abs(r.left - was.left) > 2) setAt(null)
+    }
     addEventListener('pointerdown', away, true)
     addEventListener('scroll', moved, true)
     return () => { removeEventListener('pointerdown', away, true); removeEventListener('scroll', moved, true) }

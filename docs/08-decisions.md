@@ -684,3 +684,33 @@ also calls `/api` directly over the container network, where there is no
 authentication, so that network has to stay private. Updates arrive only by webhook,
 so buttons need the tunnel; polling went with the old adapter. Typed commands are
 answered from the message queue, within about two seconds.
+
+---
+
+## D-032: A task that repeats is a row at a time
+
+**Decision.** A repeating task is an ordinary task with a rule. Finishing or
+dropping it makes the next row, which stays out of sight until its period starts:
+Monday for something weekly. A missed one stays as one overdue task. Habits keep
+streaks; tasks never do.
+
+**Forced by.** Timesheets are due on Friday and may be done on Wednesday. As a
+habit that was a miss on the wrong day.
+
+**Cost.** Changing a repeat rule changes what follows, not what was done.
+
+---
+
+## D-033: A block of time can be an estimate
+
+**Decision.** A block may hold several things with a rough share each (1 a little,
+2 some, 4 most). Its minutes are split by share, in reports and goals too, and
+anything split is written as "about". An event is logged at its planned time with
+one tap. Overlaps under a minute are closed, not refused. Nothing in the app calls
+an unlogged stretch missing.
+
+**Forced by.** Having to say exactly when each switch happened meant that nothing
+was written down at all.
+
+**Cost.** Category totals are partly estimates. The view `time_spans` is the only
+right source for sums: reading `time_entries` alone misses mixed blocks.

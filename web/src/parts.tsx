@@ -1,5 +1,6 @@
 import { ArrowDownRight, CalendarDays, CircleDot, Flag, FileText, Folder, Hash, Layers, LayoutGrid, MoreHorizontal, Play, Repeat, Shapes, Square, SquareCheck, Target, Timer, Type, Plus } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
+import { startOf } from './phases'
 import { capture } from './capture'
 import { sayRepeat } from './repeat'
 import { wall, clock, colorOf, containers, dur, entryMinutes, index, isContainer, nowIn, pathOf, plural, relDay, relDayIn } from './lib'
@@ -64,7 +65,7 @@ export function HabitRow({ h, date, days, logs, compact, dense }: { h: Habit; da
   const d = dayOf(days, h.id, date)
   const status = d.status ?? 'open'
   const at = d.rows[0] && !isFlexible(h) && !dense ? clock(wallOf(d.rows[0].starts_at, s)) : ''
-  const strength = h.steps.some((x) => x.kind !== 'check')
+  const strength = h.steps.some((x) => x.kind !== 'check' || x.seconds)
   const doneSteps = h.steps.filter((x) => stepDone(x, d.rows, logs)).length
   const note = habitNote(h)
   const mark = (st: 'completed' | 'skipped' | 'missed' | 'open') => setDay(h.id, date, st)
@@ -77,7 +78,7 @@ export function HabitRow({ h, date, days, logs, compact, dense }: { h: Habit; da
         {!compact && (at || note) && <small>{[at, note].filter(Boolean).join(' · ')}</small>}
       </button>
       {h.steps.length > 0 && !compact && (strength
-        ? <button type="button" className="chip" data-tip={doneSteps ? 'Carry on with its steps' : 'Open its steps with timers'} onClick={() => go(`/workout/${h.id}?date=${date}`)}><Play size={12} />{doneSteps ? `${doneSteps}/${h.steps.length}` : 'Start'}</button>
+        ? <button type="button" className="chip" data-tip={doneSteps ? 'Carry on with its steps' : 'Open its steps with timers'} onClick={() => go(startOf(h, date))}><Play size={12} />{doneSteps ? `${doneSteps}/${h.steps.length}` : 'Start'}</button>
         : <button type="button" className="chip" data-tip={show ? 'Hide the steps' : 'Show the steps to tick off'} aria-expanded={show} onClick={() => setShow(!show)}>{doneSteps}/{h.steps.length} steps</button>)}
       {!compact && <Menu label={`${h.title} options`} items={[
         { text: 'Skip, that was the plan', run: () => mark('skipped'), on: status === 'skipped' },

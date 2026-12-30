@@ -2,7 +2,9 @@ import { Check, ChevronLeft, Play } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { fromUnit, monthDay, relDay, relDayIn, toUnit, wall } from '../lib'
 import { dayOf, stepDone } from '../parts'
-import { go, open, useLoc } from '../router'
+import { Guide } from '../Guide'
+import { canGuide } from '../phases'
+import { go, open, setQ, useLoc } from '../router'
 import { act, useQuery, useRange, useS } from '../store'
 import type { Habit, Step, StepLog } from '../types'
 import { Button, useNow } from '../ui'
@@ -23,9 +25,11 @@ export function WorkoutPage({ id }: { id: string }) {
   return (
     <div className="page workout">
       <header className="pagehead"><div><button className="link" onClick={() => go('/today')}><ChevronLeft size={15} />Today</button><h1>{h.title}</h1><p>{relDay(date, s.today)}, {done} of {h.steps.length} done</p></div>
+        {canGuide(h.steps) && <Button tip="Be led through it, with a timer for each step" small kind="main" onClick={() => setQ({ guide: '1' })}><Play size={14} />Guide me</Button>}
         <Button tip="Change its steps" small onClick={() => open(id)}>Edit routine</Button></header>
       {h.steps.map((x) => <StepCard key={x.id} h={h} x={x} logs={logs} date={date} onSet={() => setRest(Date.now())} />)}
       {done === h.steps.length && h.steps.length > 0 && <section className="next clear"><p><b>Done.</b> It is ticked off for {relDayIn(date, s.today)}.</p><Button tip="Leave this and go to Today" kind="main" onClick={() => go('/today')}>Back to today</Button></section>}
+      {q.has('guide') && r && canGuide(h.steps) && <Guide h={h} date={date} rows={rows} logs={logs} close={() => setQ({ guide: null }, true)} />}
       {rest && done < h.steps.length && <Rest from={rest} stop={() => setRest(null)} />}
     </div>
   )

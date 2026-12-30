@@ -1,3 +1,4 @@
+import { startOf } from './phases'
 import { Bell, Check, Clock, Flag, Folder, Hourglass, Play, Repeat, SkipForward, Square, Undo2 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { addDays, clock, colorOf, dur, index, minutesOn, pathOf, plural, relDay, shortDay, toUnit } from './lib'
@@ -109,7 +110,7 @@ export function HabitView({ h }: { h: Habit }) {
     {h.attrs.why && <p className="why">{h.attrs.why}</p>}
     <div className="acts big">
       {status === 'open' ? <>
-        {guided && <Button tip="Go through its steps one at a time, with timers" kind="main" onClick={() => go(`/workout/${h.id}${date === s.today ? '' : `?date=${date}`}`)}><Play size={14} />{did ? 'Carry on' : 'Start'}</Button>}
+        {guided && <Button tip="Go through its steps one at a time, with timers" kind="main" onClick={() => go(startOf(h, date === s.today ? null : date))}><Play size={14} />{did ? 'Carry on' : 'Start'}</Button>}
         <Button tip="Mark it done" kind={guided ? 'plain' : 'main'} onClick={() => setDay(h.id, date, 'completed')}><Check size={16} />Done</Button>
         {!guided && <TimerButton id={h.id} />}
         <Button tip="Not today, on purpose. The run is not broken." kind="quiet" onClick={() => setDay(h.id, date, 'skipped')}><SkipForward size={14} />Skip</Button>

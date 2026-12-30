@@ -115,8 +115,8 @@ type stepIn struct {
 	Sets     int     `json:"sets,omitempty"`
 	Reps     int     `json:"reps,omitempty"`
 	WeightKg float64 `json:"weight_kg,omitempty"`
-	Seconds  int     `json:"seconds,omitempty"`
-	Note     string  `json:"note,omitempty" jsonschema:"a cue shown while doing it, such as form or left then right"`
+	Seconds  int     `json:"seconds,omitempty" jsonschema:"how long each set of a timed step is held, or how long the guide gives a check step"`
+	Note     string  `json:"note,omitempty" jsonschema:"a cue shown while doing it, such as form. A timed step whose title or cue says each side is halved, with a call to switch"`
 }
 
 func nz[T comparable](v T) *T {

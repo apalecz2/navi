@@ -1,3 +1,4 @@
+import { canGuide, lasts, phases } from './phases'
 import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'vitest'
 import { capture } from './capture'
@@ -37,4 +38,24 @@ test('tree', () => {
 describe('capture', () => {
   const f = JSON.parse(readFileSync('../internal/domain/testdata/capture.json', 'utf8'))
   test.each(f.cases as [string, object][])('%s', (text, want) => expect(capture(text, f.today, f.now)).toEqual(want))
+})
+
+describe('guide', () => {
+  const step = (id: string, p: object) => ({ id, title: id, kind: 'timed', sets: 1, reps: null, weight_kg: null, seconds: 60, note: '', ...p }) as any
+  test('a hold for each side is halved, with time to change over', () => {
+    const p = phases([step('Hip flexor, 30 s each side', { sets: 2 })])
+    expect(p.map((x) => [x.kind, x.side, x.secs, x.ends])).toEqual([
+      ['ready', 0, 8, false], ['work', 1, 30, false], ['switch', 0, 4, false], ['work', 2, 30, true],
+      ['ready', 0, 5, false], ['work', 1, 30, false], ['switch', 0, 4, false], ['work', 2, 30, true]])
+    expect(lasts(p)).toBe(141)
+  })
+  test('sets already done are left out, and a tick with no time waits', () => {
+    const p = phases([step('Squat hold', { sets: 2 }), step('Cat-cow', { kind: 'check', seconds: null })], [{ step_id: 'Squat hold', set_no: 1 } as any])
+    expect(p.map((x) => [x.step.id, x.kind, x.set, x.secs])).toEqual([['Squat hold', 'ready', 2, 8], ['Squat hold', 'work', 2, 60], ['Cat-cow', 'ready', 1, 8], ['Cat-cow', 'work', 1, null]])
+  })
+  test('lifting and plain lists are not led', () => {
+    expect(canGuide([step('Hold', {}), step('Squat', { kind: 'strength' })])).toBe(false)
+    expect(canGuide([step('Pack', { kind: 'check', seconds: null })])).toBe(false)
+    expect(canGuide([step('Cat-cow', { kind: 'check', seconds: 40 })])).toBe(true)
+  })
 })

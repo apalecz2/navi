@@ -1,3 +1,4 @@
+import { twoSided } from './phases'
 import { GripVertical, Plus, X } from 'lucide-react'
 import { useState } from 'react'
 import { capture } from './capture'
@@ -59,10 +60,11 @@ export function StepsEditor({ steps, set, units }: { steps: Step[]; set: (s: Ste
           <div className="plan">
             <select value={x.kind} aria-label={`Step ${i + 1} kind`} onChange={(e) => put(i, { kind: e.target.value as Step['kind'], sets: x.sets || (e.target.value === 'check' ? 1 : 3) })}><option value="check">Tick</option><option value="strength">Sets and reps</option><option value="timed">Timed sets</option></select>
             {x.kind !== 'check' && <label><input type="number" min={1} max={20} value={x.sets || 1} onChange={(e) => put(i, { sets: +e.target.value || 1 })} />sets</label>}
-            {x.kind === 'check' ? null : x.kind === 'strength' ? <><label><input type="number" min={0} value={x.reps ?? ''} onChange={(e) => put(i, { reps: num(e.target.value) })} />reps</label><label><input type="number" min={0} step="any" value={toUnit(x.weight_kg, units) ?? ''} onChange={(e) => put(i, { weight_kg: fromUnit(num(e.target.value), units) })} />{units}</label></>
+            {x.kind === 'check' ? <label data-tip="How long the guide gives it. Leave empty to go at your own pace."><input type="number" min={0} value={x.seconds ?? ''} placeholder="–" onChange={(e) => put(i, { seconds: num(e.target.value) || null })} />seconds</label> : x.kind === 'strength' ? <><label><input type="number" min={0} value={x.reps ?? ''} onChange={(e) => put(i, { reps: num(e.target.value) })} />reps</label><label><input type="number" min={0} step="any" value={toUnit(x.weight_kg, units) ?? ''} onChange={(e) => put(i, { weight_kg: fromUnit(num(e.target.value), units) })} />{units}</label></>
               : <label><input type="number" min={0} value={x.seconds ?? ''} onChange={(e) => put(i, { seconds: num(e.target.value) })} />seconds</label>}
+            {twoSided(x) && <small className="dim">The guide switches sides halfway</small>}
           </div>
-          {x.title && <Grow className="cue" value={x.note} placeholder="Cue, such as form or sides" aria-label={`Step ${i + 1} cue`} set={(note) => put(i, { note })} />}
+          {x.title && <Grow className="cue" value={x.note} placeholder="Cue, such as form, or 30 s each side" aria-label={`Step ${i + 1} cue`} set={(note) => put(i, { note })} />}
         </div>
       ))}
       <Button tip="Add another step to this routine" small onClick={() => set([...steps, { id: '', title: '', kind: steps.at(-1)?.kind ?? 'check', sets: steps.at(-1)?.sets ?? 1, reps: steps.at(-1)?.reps ?? null, weight_kg: null, seconds: null, note: '' }])}><Plus size={14} />Add a step</Button>

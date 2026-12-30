@@ -1,3 +1,4 @@
+import { startOf } from '../phases'
 import { ArrowRight, ChevronLeft, ChevronRight, MapPin, Plus, Shuffle } from 'lucide-react'
 import { Fragment, useState } from 'react'
 import { sayNow } from '../EventPanel'
@@ -113,14 +114,14 @@ function Next({ day }: { day: ReturnType<typeof useDay> }) {
   const h = pick?.h
   const title = h?.title ?? pick?.t?.title
   const why = h ? h.stats.miss_run >= 2 && h.attrs.tiny ? `Just ${h.attrs.tiny} is enough` : h.attrs.why || (h.stats.streak > 1 ? `Keeps ${h.stats.streak} ${h.stats.streak_unit}s going` : h.attrs.tiny ? `Or just ${h.attrs.tiny}` : '') : pick?.t?.estimate_minutes ? `About ${dur(pick.t.estimate_minutes)}` : ''
-  const steps = h?.steps.some((x) => x.kind !== 'check')
+  const steps = h?.steps.some((x) => x.kind !== 'check' || x.seconds)
   return (
     <section className="next" aria-label="Next up" style={{ '--tint': colorOf(index(s.objects), id) } as any}>
       {ev && <p className="soon">{ev.title} at {clock(wall(ev.starts_at, s.tz))}{ev.location && `, ${ev.location}`}</p>}
       {pick && <>
         <div><small>Next up</small><strong><button className="plain" data-tip="Open details" onClick={() => open(id!)}>{title}</button></strong>{why && <p>{why}</p>}</div>
         <div className="acts">
-          {steps ? <Button tip="Open its steps with timers" kind="main" onClick={() => go('/workout/' + h!.id)}>Start<ArrowRight size={16} /></Button>
+          {steps ? <Button tip="Open its steps with timers" kind="main" onClick={() => go(startOf(h!))}>Start<ArrowRight size={16} /></Button>
             : <Button tip="Mark it done" kind="main" onClick={() => (h ? setDay(h.id, s.today, 'completed') : setTask(pick.t!.id, 'done'))}>Done</Button>}
           {s.timer?.object_id !== id && !steps && <Button tip="Time how long you spend on it" onClick={() => startTimer({ object_id: id })}>Start timer</Button>}
           <Button tip="Show me something else for now" kind="quiet" onClick={() => setSkip([...skip, id!])}>Later</Button>

@@ -55,7 +55,8 @@ export type State = {
 }
 export type Instance = {
   event_id: string; calendar_id: string; title: string; starts_at: string; ends_at: string; all_day: boolean; date?: string; end_date?: string
-  location: string; notes: string; repeats: boolean; original_start: string; read_only: boolean; task_id: string | null; reminders: string[]
+  location: string; notes: string; repeats: boolean; original_start: string; read_only: boolean; task_id: string | null; reminders: string[]; rrule: string
+  done: { id: string; type: ObjType; title: string }[]
 }
 export type StepLog = { occurrence_id: string; step_id: string; set_no: number; reps: number | null; weight_kg: number | null; seconds: number | null; at: string }
 export type Range = {

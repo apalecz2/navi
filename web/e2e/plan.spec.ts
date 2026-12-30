@@ -22,6 +22,7 @@ test('book, move and repeat events', async ({ page, app }) => {
   const first = page.locator('.event').filter({ hasText: 'Physio' }).first()
   await expect(first).toBeVisible()
   await first.click()
+  await page.locator('.panel').getByRole('button', { name: 'Edit' }).click()
   await page.getByLabel('Starts').fill(`${today}T11:00`)
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.locator('.event').filter({ hasText: '11:00am' })).toHaveCount(1)
@@ -34,8 +35,10 @@ test('drag an event to another time', async ({ page, app }) => {
   const { id } = await app.api('POST', '/events', { title: 'Lunch', start: `${today}T12:00`, end: `${today}T13:00` })
   const before = (await app.api('GET', '/events/' + id)).starts_at
   await page.goto('/calendar?cal=day')
-  const from = await mid(page.locator('.event').filter({ hasText: 'Lunch' }))
-  await drag(page, from, { x: from.x, y: from.y + 96 })
+  const box = page.locator('.event').filter({ hasText: 'Lunch' })
+  await box.evaluate((e) => e.scrollIntoView({ block: 'center' }))
+  const from = await mid(box)
+  await drag(page, from, { x: from.x, y: from.y + 144 })
   await expect.poll(async () => Date.parse((await app.api('GET', '/events/' + id)).starts_at) - Date.parse(before)).toBe(2 * 36e5)
 })
 

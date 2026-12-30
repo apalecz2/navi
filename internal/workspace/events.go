@@ -42,10 +42,21 @@ type Instance struct {
 	Location      string   `json:"location"`
 	Notes         string   `json:"notes"`
 	Repeats       bool     `json:"repeats"`
+	RRule         string   `json:"rrule"`
 	OriginalStart string   `json:"original_start"`
 	ReadOnly      bool     `json:"read_only"`
 	TaskID        *string  `json:"task_id"`
 	Reminders     []string `json:"reminders"`
+	// Done is what was linked to this appearance.
+	Done []store.EventLink `json:"done"`
+}
+
+// key names one appearance; an event that does not repeat needs no name.
+func (i Instance) key() string {
+	if i.Repeats {
+		return i.OriginalStart
+	}
+	return ""
 }
 
 // Expand returns the appearances of events in [from, to), in order.
@@ -69,7 +80,7 @@ func Expand(events []store.Event, from, to time.Time) []Instance {
 				return
 			}
 			in := Instance{EventID: e.ID, CalendarID: e.CalendarID, Title: title, StartsAt: domain.FormatTime(a), EndsAt: domain.FormatTime(b),
-				AllDay: e.AllDay, Location: location, Notes: notes, Repeats: e.RRule != "", OriginalStart: domain.FormatTime(orig),
+				AllDay: e.AllDay, Location: location, Notes: notes, Repeats: e.RRule != "", RRule: e.RRule, OriginalStart: domain.FormatTime(orig),
 				ReadOnly: e.ReadOnly, TaskID: e.TaskID, Reminders: e.Reminders}
 			if e.AllDay {
 				in.Date = a.In(loc).Format(domain.DateLayout)
@@ -141,7 +152,25 @@ func (s *Service) Events(ctx context.Context, from, to string) ([]Instance, erro
 		}
 		return i.StartsAt >= domain.FormatTime(b) || i.EndsAt <= domain.FormatTime(a) && i.StartsAt < domain.FormatTime(a)
 	})
-	return out, nil
+	return out, s.fillDone(ctx, out)
+}
+
+// fillDone adds what was linked to each appearance.
+func (s *Service) fillDone(ctx context.Context, out []Instance) error {
+	links, err := s.st.EventLinks(ctx)
+	if err != nil {
+		return err
+	}
+	by := map[[2]string][]store.EventLink{}
+	for _, l := range links {
+		by[[2]string{l.EventID, l.OriginalStart}] = append(by[[2]string{l.EventID, l.OriginalStart}], l)
+	}
+	for i := range out {
+		if out[i].Done = by[[2]string{out[i].EventID, out[i].key()}]; out[i].Done == nil {
+			out[i].Done = []store.EventLink{}
+		}
+	}
+	return nil
 }
 
 func (s *Service) applyEvent(ctx context.Context, e *store.Event, in EventInput) error {
@@ -299,6 +328,7 @@ func (s *Service) UpdateEvent(ctx context.Context, id, original string, in Event
 	if err != nil {
 		return e, err
 	}
+	was := e
 	if original == "" || e.RRule == "" {
 		if err := s.applyEvent(ctx, &e, in); err != nil {
 			return e, err
@@ -326,9 +356,77 @@ func (s *Service) UpdateEvent(ctx context.Context, id, original string, in Event
 		e.Overrides = append(e.Overrides, store.EventOverride{OriginalStart: key, Title: one.Title, StartsAt: one.StartsAt, EndsAt: one.EndsAt, Location: one.Location, Notes: one.Notes})
 	}
 	e.Dirty = true
-	e, err = s.st.PutEvent(ctx, e)
+	if e, err = s.st.PutEvent(ctx, e); err == nil {
+		err = s.rekey(ctx, was, e)
+	}
 	s.eventChanged(err)
 	return e, err
+}
+
+// LinkEvent records that something was done during one appearance of an event,
+// or takes that back. It works on calendars Navi only reads: the link is Navi's.
+func (s *Service) LinkEvent(ctx context.Context, id, original, objectID string, on bool) error {
+	i, err := s.Appearance(ctx, id, original)
+	if err != nil {
+		return err
+	}
+	return s.st.SetEventLink(ctx, id, i.key(), objectID, on)
+}
+
+// Appearance returns one appearance of an event. original says which, and only
+// an event that repeats needs it.
+func (s *Service) Appearance(ctx context.Context, id, original string) (Instance, error) {
+	e, err := s.st.GetEvent(ctx, id)
+	if err != nil {
+		return Instance{}, err
+	}
+	if e.RRule == "" {
+		original = e.StartsAt
+	} else if original == "" {
+		return Instance{}, domain.Invalid("original_required", "original_start", "this event repeats, so say which day with original_start")
+	}
+	at, err := parseInstant("original_start", original, s.Zone(ctx))
+	if err != nil {
+		return Instance{}, err
+	}
+	all := Expand([]store.Event{e}, at.AddDate(-1, 0, 0), at.AddDate(1, 0, 0))
+	i := slices.IndexFunc(all, func(i Instance) bool { return i.OriginalStart == domain.FormatTime(at) })
+	if i < 0 {
+		return Instance{}, domain.Invalid("original_valid", "original_start", "this event does not happen then")
+	}
+	err = s.fillDone(ctx, all[i:i+1])
+	return all[i], err
+}
+
+// rekey keeps links with their appearance when a whole event moves, or starts or
+// stops repeating.
+func (s *Service) rekey(ctx context.Context, was, is store.Event) error {
+	if was.StartsAt == is.StartsAt && (was.RRule == "") == (is.RRule == "") {
+		return nil
+	}
+	loc, err := time.LoadLocation(is.TZ)
+	if err != nil {
+		loc = time.UTC
+	}
+	a, _ := domain.ParseTime(was.StartsAt)
+	b, _ := domain.ParseTime(is.StartsAt)
+	a, b = a.In(loc), b.In(loc)
+	day := func(t time.Time) time.Time { return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC) }
+	days := int(day(b).Sub(day(a)).Hours() / 24)
+	return s.st.MoveEventKeys(ctx, is.ID, func(k string) string {
+		if is.RRule == "" {
+			return ""
+		}
+		if k == "" {
+			return is.StartsAt
+		}
+		t, err := domain.ParseTime(k)
+		if err != nil {
+			return k
+		}
+		t = t.In(loc)
+		return domain.FormatTime(time.Date(t.Year(), t.Month(), t.Day()+days, b.Hour(), b.Minute(), b.Second(), 0, loc))
+	})
 }
 
 // DeleteEvent removes an event, or one repeat of it. The row stays as a marker

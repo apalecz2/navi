@@ -277,6 +277,9 @@ func (x *srv) register(s *mcp.Server) {
 				if e.ReadOnly {
 					v["read_only"] = true
 				}
+				if len(e.Done) > 0 {
+					v["done_during"] = e.Done
+				}
 				out = append(out, v)
 			}
 			return out, nil
@@ -615,6 +618,15 @@ func (x *srv) register(s *mcp.Server) {
 		}) (any, error) {
 			_, err := x.ws.UpdateEvent(ctx, in.ID, in.OriginalStart, input(in.event))
 			return m{"ok": true}, err
+		})
+	add(s, x, "link_event", "Link work to an event", "Record that a task or habit was worked on during an event, or take that back with remove. For an event that repeats, original_start from list_events says which day; the link is for that day only.", same,
+		func(ctx context.Context, in struct {
+			ID            string `json:"id"`
+			OriginalStart string `json:"original_start,omitempty"`
+			ObjectID      string `json:"object_id" jsonschema:"the task or habit"`
+			Remove        bool   `json:"remove,omitempty"`
+		}) (any, error) {
+			return m{"ok": true}, x.ws.LinkEvent(ctx, in.ID, in.OriginalStart, in.ObjectID, !in.Remove)
 		})
 	add(s, x, "delete_event", "Delete a calendar event", "Delete an event, or one repeat of it with original_start. This cannot be undone and removes it from the person's own calendar: confirm first.", destroy,
 		func(ctx context.Context, in struct {

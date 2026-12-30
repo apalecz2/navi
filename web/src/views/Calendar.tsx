@@ -1,19 +1,20 @@
-import { ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import { addDays, clock, clockShort, daysBetween, dur, hhmm, index, mins, monthDay, monthYear, paint, range, relDay, toUTC, wall, weekday, weekOf, within } from '../lib'
+import { Check, ChevronLeft, ChevronRight, PanelRight, Plus, Trash2 } from 'lucide-react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { addDays, clock, clockShort, daysBetween, dur, hhmm, index, longDay, mins, monthDay, monthYear, paint, range, relDay, toUTC, wall, weekday, weekOf, within } from '../lib'
+import { sayWhen } from '../EventPanel'
 import { entryName, isOpen, TypeIcon } from '../parts'
-import { open, setQ, useLoc } from '../router'
+import { open, openEvent, setQ, useLoc } from '../router'
 import { act, toast, useQuery, useRange, useS } from '../store'
 import type { Instance, State, Task } from '../types'
 import { Button, Dialog, Field, Icon, Segments, Toggle, useNow, usePhone } from '../ui'
 import { Group, Moment, Reminders, RepeatPick } from '../when'
 
-const HOUR = 48
+const HOUR = 72
 const SNAP = 15
 const visible = (s: State, e: Instance) => s.calendars.find((c) => c.id === e.calendar_id)?.visible !== false
 const color = (s: State, e: Instance) => paint(s.calendars.find((c) => c.id === e.calendar_id)?.color)
 
-type Box = { key: string; day: string; a: number; b: number; ev: Instance; lane: number; lanes: number }
+type Box = { key: string; day: string; a: number; b: number; ev: Instance; lane: number; lanes: number; span: number; x: number; w: number }
 /** Splits events by day and puts ones that overlap side by side. */
 export function layout(events: Instance[], days: string[], tz: string): Box[] {
   const out: Box[] = []
@@ -25,11 +26,26 @@ export function layout(events: Instance[], days: string[], tz: string): Box[] {
       if (a.slice(0, 10) > day || b.slice(0, 10) < day || (b === day + 'T00:00' && a < b)) continue
       const from = a.slice(0, 10) < day ? 0 : mins(a.slice(11))
       const to = b.slice(0, 10) > day ? 1440 : mins(b.slice(11))
-      boxes.push({ key: ev.event_id + ev.original_start + day, day, a: from, b: Math.max(to, from + 20), ev, lane: 0, lanes: 1 })
+      boxes.push({ key: ev.event_id + ev.original_start + day, day, a: from, b: Math.max(to, from + 15), ev, lane: 0, lanes: 1, span: 1, x: 0, w: 1 })
     }
     boxes.sort((x, y) => x.a - y.a || y.b - x.b)
     let group: Box[] = [], end = -1
-    const close = () => { const n = Math.max(...group.map((g) => g.lane)) + 1; group.forEach((g) => (g.lanes = n)); group = [] }
+    const close = () => {
+      const n = Math.max(...group.map((g) => g.lane)) + 1
+      // A long block with short ones inside it, like a job with meetings, needs
+      // only room for its name; the short ones need the width.
+      const over = Math.max(0, ...group.filter((g) => g.lane).map((g) => g.b - g.a))
+      const first = n > 1 && group.every((g) => g.lane || g.b - g.a >= Math.max(120, 2 * over)) ? (n === 2 ? 0.3 : 0.24) : 1 / n
+      const edge = (l: number) => (l === 0 ? 0 : l === n ? 1 : first + ((l - 1) * (1 - first)) / (n - 1))
+      for (const g of group) {
+        g.lanes = n
+        // Wide enough to read: take the lanes beside it that nothing is using.
+        while (g.lane + g.span < n && !group.some((o) => o.lane === g.lane + g.span && o.a < g.b && o.b > g.a)) g.span++
+        g.x = edge(g.lane)
+        g.w = edge(g.lane + g.span) - g.x
+      }
+      group = []
+    }
     for (const x of boxes) {
       if (group.length && x.a >= end) { close(); end = -1 }
       const taken = new Set(group.filter((g) => g.b > x.a).map((g) => g.lane))
@@ -45,13 +61,61 @@ export function layout(events: Instance[], days: string[], tz: string): Box[] {
 
 type Drag = { kind: 'new' | 'move' | 'end'; day: string; a: number; b: number; grab: number; ev?: Instance; moved: boolean }
 
-function Grid({ days, events, actual }: { days: string[]; events: Instance[]; actual: boolean }) {
+const GUTTER = 58
+const SPAN = 35 // days drawn at once; scrolling near either end moves the run along
+type Say = (day: string) => void
+
+function Grid({ per, day, jump, actual, see }: { per: 1 | 7; day: string; jump: number; actual: boolean; see: Say }) {
   const s = useS()
-  const now = wall(useNow(), s.tz)
-  const r = useRange(days[0], days.at(-1)!)
+  const { q } = useLoc()
+  const phone = usePhone()
+  const ms = useNow()
+  const now = wall(ms, s.tz)
+  const today = now.slice(0, 10)
   const box = useRef<HTMLDivElement>(null)
+  const [wide, setWide] = useState(0)
+  const cols = per === 1 ? 1 : Math.max(1, Math.min(7, Math.floor((wide - GUTTER) / (phone ? 128 : 148))))
+  const col = Math.max(0, (wide - GUTTER) / cols)
+  const want = per === 7 && cols === 7 ? weekOf(day, s.settings.week_start) : day
+  const around = (d: string) => addDays(weekOf(d, s.settings.week_start), -14)
+  const [base, setBase] = useState(() => around(day))
+  const days = range(base, SPAN)
+  const left = useRef({ day: want, part: 0 }) // the day at the left edge, and how much of it is past
+  const r_ = useRange(base, days[SPAN - 1])
+  const held = useRef(r_) // while another run loads, show what is known
+  if (r_) held.current = r_
+  const r = held.current
+  const events = (r?.events ?? []).filter((e) => visible(s, e))
+  const place = () => { if (box.current && col) box.current.scrollLeft = (daysBetween(base, left.current.day) + left.current.part) * col }
+  useLayoutEffect(() => {
+    const b = box.current!
+    const head = b.querySelector<HTMLElement>('.calhead')!
+    const fit = () => { setWide(b.clientWidth); b.style.setProperty('--head', head.offsetHeight + 'px') }
+    const w = new ResizeObserver(fit)
+    fit(); w.observe(b); w.observe(head)
+    return () => w.disconnect()
+  }, [])
+  useLayoutEffect(() => {
+    left.current = { day: want, part: 0 }
+    const i = daysBetween(base, want)
+    if (i < 7 || i > SPAN - 14) setBase(around(want))
+    else place()
+    see(want)
+  }, [want, jump])
+  useLayoutEffect(place, [base, col])
+  const ready = col > 0
+  useLayoutEffect(() => { if (ready) box.current!.scrollTop = (want <= today && today < addDays(want, cols) ? Math.max(0, mins(now.slice(11)) / 60 - 2) : 7) * HOUR }, [ready])
+  const scrolled = () => {
+    if (!col) return
+    const x = box.current!.scrollLeft / col, i = Math.floor(x + 0.01)
+    left.current = { day: addDays(base, i), part: Math.max(0, x - i) }
+    const first = addDays(base, Math.round(x))
+    see(first)
+    if (x < 4 || x + cols > SPAN - 4) setBase(around(first))
+  }
+  const active = q.get('ev') ? q.get('ev')! + (q.get('orig') ?? '') : ''
+  useEffect(() => { if (active) box.current?.querySelector('.event.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [active, col])
   const [drag, setDrag] = useState<Drag | null>(null)
-  useEffect(() => { box.current?.scrollTo({ top: 7 * HOUR }) }, [days[0]])
   const boxes = layout(events, days, s.tz)
   const at = (e: { clientX: number; clientY: number }) => {
     const g = box.current!.querySelector('.daycols')!.getBoundingClientRect()
@@ -74,7 +138,7 @@ function Grid({ days, events, actual }: { days: string[]; events: Instance[]; ac
       setQ({ ev: 'new', at: `${d.day}T${hhmm(d.a)}`, to: d.moved ? stamp(d.day, d.b) : `${stamp(d.day, d.a + 60)}` })
       return
     }
-    if (!d.moved) { setDrag(null); setQ({ ev: d.ev!.event_id, orig: d.ev!.original_start }); return }
+    if (!d.moved) { setDrag(null); openEvent(d.ev!); return }
     const one = d.ev!.repeats ? `?original=${encodeURIComponent(d.ev!.original_start)}` : ''
     await act('PATCH', `/events/${d.ev!.event_id}${one}`, d.kind === 'end' ? { end: stamp(d.day, d.b) } : { start: `${d.day}T${hhmm(d.a)}`, end: stamp(d.day, d.b) }, d.ev!.repeats ? { done: 'Changed this one only' } : {})
     setDrag(null)
@@ -87,26 +151,30 @@ function Grid({ days, events, actual }: { days: string[]; events: Instance[]; ac
     setDrag({ kind, day: x.day, a: x.a, b: x.b, grab: at(e).m - x.a, ev: x.ev, moved: false })
   }
   return (
-    <div className="calgrid" ref={box} style={{ '--days': days.length } as any}>
+    <div className={'calgrid' + (per === 1 ? ' one' : '')} ref={box} onScroll={scrolled} style={{ '--days': SPAN, '--col': col + 'px', '--hour': HOUR + 'px' } as any}>
       <div className="calhead">
         <span />
-        {days.map((d) => (
-          <div key={d} className={d === now.slice(0, 10) ? 'now' : ''}>
-            <button type="button" className="plain" data-tip="Show just this day" onClick={() => setQ({ at: d, cal: 'day' })}><small>{weekday(d)}</small> <b>{+d.slice(8)}</b></button>
-            {events.filter((e) => e.all_day && e.date! <= d && e.end_date! >= d).map((e) => <button key={e.event_id} type="button" className="allday" style={{ '--c': color(s, e) } as any} onClick={() => setQ({ ev: e.event_id, orig: e.original_start })}>{e.title}</button>)}
-            {s.tasks.filter((t) => t.due_on === d && isOpen(t)).slice(0, 3).map((t) => <button key={t.id} type="button" className="allday due" onClick={() => open(t.id)}><TypeIcon type="task" size={12} />{t.title}</button>)}
+        {days.map((d) => {
+          const all: { key: string; el: ReactNode }[] = [
+            ...events.filter((e) => e.all_day && e.date! <= d && e.end_date! >= d).map((e) => ({ key: e.event_id + e.original_start, el: <button type="button" className="allday" style={{ '--c': color(s, e) } as any} data-tip={e.title} onClick={() => openEvent(e)}>{e.title}</button> })),
+            ...s.tasks.filter((t) => t.due_on === d && isOpen(t)).map((t) => ({ key: t.id, el: <button type="button" className="allday due" data-tip={`${t.title}\nDue ${t.due_time ? 'at ' + clock(t.due_time) : 'this day'}`} onClick={() => open(t.id)}><TypeIcon type="task" size={12} />{t.title}</button> }))]
+          return <div key={d} className={d === today ? 'now' : ''}>
+            <button type="button" className="plain" data-tip={per === 1 ? longDay(d) : 'Show just this day'} onClick={() => setQ({ at: d, cal: 'day' })}><small>{weekday(d)}</small> <b>{+d.slice(8)}</b></button>
+            {(per === 1 || all.length <= 3 ? all : all.slice(0, 2)).map((x) => <Fragment key={x.key}>{x.el}</Fragment>)}
+            {per === 7 && all.length > 3 && <button type="button" className="allday due" data-tip="Show just this day" onClick={() => setQ({ at: d, cal: 'day' })}>{all.length - 2} more</button>}
           </div>
-        ))}
+        })}
       </div>
       <div className="calbody" style={{ height: 24 * HOUR }}>
-        <div className="hours" aria-hidden>{Array.from({ length: 23 }, (_, i) => <span key={i} style={{ top: (i + 1) * HOUR }}>{clockShort(hhmm((i + 1) * 60))}</span>)}</div>
+        <div className="hours" aria-hidden><b style={{ top: (mins(now.slice(11)) / 60) * HOUR }}>{clock(now.slice(11))}</b>{Array.from({ length: 23 }, (_, i) => <span key={i} style={{ top: (i + 1) * HOUR, visibility: Math.abs((i + 1) * 60 - mins(now.slice(11))) < 12 ? 'hidden' : undefined }}>{clockShort(hhmm((i + 1) * 60))}</span>)}</div>
         <div className="daycols" onPointerMove={move} onPointerUp={drop} onPointerCancel={() => setDrag(null)}
           onPointerDown={(e) => { if (e.button || e.pointerType === 'touch' || drag) return; const p = at(e); const m = Math.floor(p.m / 30) * 30; e.currentTarget.setPointerCapture(e.pointerId); setDrag({ kind: 'new', day: p.day, a: m, b: m + 30, grab: m, moved: false }) }}
           onClick={(e) => { if ((e.nativeEvent as PointerEvent).pointerType === 'touch' && e.target instanceof Element && !e.target.closest('button')) { const p = at(e); const m = Math.floor(p.m / 30) * 30; setQ({ ev: 'new', at: `${p.day}T${hhmm(m)}`, to: stamp(p.day, m + 60) }) } }}
           onDragOver={(e) => { if (e.dataTransfer.types.includes('navi/task')) e.preventDefault() }}
           onDrop={(e) => { const id = e.dataTransfer.getData('navi/task'); if (!id) return; e.preventDefault(); const p = at(e); void block(s, id, p.day, snap(p.m)) }}>
-          {days.map((d, i) => (
-            <div key={d} className={'daycol' + (d === now.slice(0, 10) ? ' now' : '')}>
+          <i className="nowline" style={{ top: (mins(now.slice(11)) / 60) * HOUR }} />
+          {days.map((d) => (
+            <div key={d} className={'daycol' + (d === today ? ' now' : '')}>
               {actual && r?.time.map((t) => {
                 const a = wall(t.started_at, s.tz), b = wall(t.ended_at ?? Date.now(), s.tz)
                 if (a.slice(0, 10) > d || b.slice(0, 10) < d) return null
@@ -114,14 +182,16 @@ function Grid({ days, events, actual }: { days: string[]; events: Instance[]; ac
                 return <i key={t.id} className="did" data-tip={`Did: ${entryName(s, t)}, ${dur(y - x)}`} style={{ top: (x / 60) * HOUR, height: Math.max(2, ((y - x) / 60) * HOUR), background: paint(s.categories.find((c) => c.id === t.category_id)?.color) }} />
               })}
               {boxes.filter((x) => x.day === d && !(drag?.ev && drag.moved && x.ev === drag.ev)).map((x) => (
-                <button key={x.key} type="button" className={'event' + (x.ev.read_only ? ' ro' : '') + (x.b - x.a < 40 ? ' short' : '')} style={{ '--c': color(s, x.ev), top: (x.a / 60) * HOUR, height: ((x.b - x.a) / 60) * HOUR - 2, left: `calc(${(x.lane / x.lanes) * 100}% + ${actual && !x.lane ? 8 : 1}px)`, width: `calc(${100 / x.lanes}% - ${actual && !x.lane ? 11 : 4}px)` } as any}
-                  onPointerDown={(e) => { if (x.ev.read_only) e.stopPropagation(); else grab(e, 'move', x) }} onClick={(e) => { if ((e.nativeEvent as PointerEvent).pointerType !== 'mouse' || x.ev.read_only || e.detail === 0) setQ({ ev: x.ev.event_id, orig: x.ev.original_start }) }}>
-                  <b>{x.ev.title}</b><small>{clock(hhmm(x.a))}{x.ev.location && !x.ev.location.startsWith('http') ? `, ${x.ev.location}` : ''}</small>
+                <button key={x.key} type="button" className={['event', x.ev.read_only && 'ro', x.b - x.a < 35 && 'short', active === x.ev.event_id + x.ev.original_start && 'on', Date.parse(x.ev.ends_at) <= ms ? 'past' : Date.parse(x.ev.starts_at) <= ms && 'current'].filter(Boolean).join(' ')} data-tip={[x.ev.title, sayWhen(s, x.ev), x.ev.location.startsWith('http') ? '' : x.ev.location, x.ev.done.length ? 'Did: ' + x.ev.done.map((o) => o.title).join(', ') : ''].filter(Boolean).join('\n')}
+                  style={{ '--c': color(s, x.ev), '--lines': Math.max(1, Math.floor((((x.b - x.a) / 60) * HOUR - 24) / 17)), top: (x.a / 60) * HOUR, height: ((x.b - x.a) / 60) * HOUR - 2, '--h': ((x.b - x.a) / 60) * HOUR - 2 + 'px', left: `calc(${x.x * 100}% + ${actual && !x.lane ? 8 : 1}px)`, width: `calc(${100 * x.w}% - ${actual && !x.lane ? 11 : 4}px)` } as any}
+                  onPointerDown={(e) => { if (x.ev.read_only) e.stopPropagation(); else grab(e, 'move', x) }} onClick={(e) => { if ((e.nativeEvent as PointerEvent).pointerType !== 'mouse' || x.ev.read_only || e.detail === 0) openEvent(x.ev) }}>
+                  <span className="lbl"><b>{x.ev.title}</b><small>{clock(hhmm(x.a))}{x.ev.location && !x.ev.location.startsWith('http') ? `, ${x.ev.location}` : ''}</small></span>
+                  {x.b - x.a >= 75 && x.ev.done.slice(0, Math.floor((((x.b - x.a) / 60) * HOUR - 56) / 17)).map((o) => <small key={o.id} className="diddo"><Check size={11} aria-hidden />{o.title}</small>)}
                   {!x.ev.read_only && <i className="grip" onPointerDown={(e) => grab(e, 'end', x)} />}
                 </button>
               ))}
               {drag && drag.day === d && (drag.moved || drag.kind === 'new') && <div className="event ghost" style={{ '--c': drag.ev ? color(s, drag.ev) : 'var(--c0)', top: (drag.a / 60) * HOUR, height: ((drag.b - drag.a) / 60) * HOUR - 2, left: 1, right: 3 } as any}><b>{drag.ev?.title ?? 'New event'}</b><small>{clock(hhmm(drag.a))} to {clock(hhmm(drag.b % 1440))}</small></div>}
-              {now.slice(0, 10) === d && <i className="nowbar" style={{ top: (mins(now.slice(11)) / 60) * HOUR }} data-i={i} />}
+              {today === d && <i className="nowbar" style={{ top: (mins(now.slice(11)) / 60) * HOUR }} />}
             </div>
           ))}
         </div>
@@ -142,28 +212,30 @@ export function CalendarPage() {
   const mode = (q.get('cal') ?? (phone ? 'day' : 'week')) as 'day' | 'week' | 'month'
   const at = (q.get('at') ?? s.today).slice(0, 10)
   const [actual, setActual] = useState(() => localStorage.getItem('navi.actual') === '1')
-  const start = mode === 'day' ? at : mode === 'week' ? weekOf(at, s.settings.week_start) : weekOf(at.slice(0, 8) + '01', s.settings.week_start)
-  const n = mode === 'day' ? 1 : mode === 'week' ? 7 : 42
-  const r = useRange(start, addDays(start, n - 1))
+  const [tray, setTray] = useState(() => localStorage.getItem('navi.tray') === '1')
+  const [seen, setSeen] = useState(at) // the first day on show, which scrolling moves
+  const [jump, setJump] = useState(0)
+  const month = mode === 'month'
+  const start = weekOf(at.slice(0, 8) + '01', s.settings.week_start)
+  const r = useRange(month ? start : s.today, addDays(month ? start : s.today, 41))
   const events = (r?.events ?? []).filter((e) => visible(s, e))
-  const shift = (k: number) => {
-    const to = mode === 'month' ? addDays(addDays(at.slice(0, 8) + '01', k > 0 ? 32 : -1).slice(0, 8) + '01', 0) : addDays(at, k * n)
-    setQ({ at: to === s.today ? null : to })
-  }
+  const to = (d: string) => { setQ({ at: d === s.today ? null : d }); setJump(jump + 1) }
+  const shift = (k: number) => to(month ? addDays(at.slice(0, 8) + '01', k > 0 ? 32 : -1).slice(0, 8) + '01' : addDays(seen, k * (mode === 'day' ? 1 : 7)))
   const loose = s.tasks.filter((t) => (t.status === 'todo' || t.status === 'doing') && !events.some((e) => e.task_id === t.id && Date.parse(e.ends_at) > Date.now())).sort((a, b) => b.priority - a.priority || (a.due_on ?? '9').localeCompare(b.due_on ?? '9'))
   return (
     <div className="page calendar">
-      <header className="pagehead"><div><h1>{mode === 'day' ? `${weekday(at)}, ${monthDay(at)}` : monthYear(mode === 'month' ? at : addDays(start, 3))}</h1></div>
+      <header className="pagehead"><div><h1>{mode === 'day' ? longDay(seen) : monthYear(month ? at : seen)}</h1></div>
         <div className="daynav">
-          <Segments label="Show" value={mode} set={(v) => setQ({ cal: v })} options={[['day', 'Day'], ['week', 'Week'], ['month', 'Month']]} />
-          <Icon label="Earlier" onClick={() => shift(-1)}><ChevronLeft size={18} /></Icon><Button tip="Go back to today" small onClick={() => setQ({ at: null })}>Today</Button><Icon label="Later" onClick={() => shift(1)}><ChevronRight size={18} /></Icon>
-          <Button tip="Add an event" kind="main" onClick={() => setQ({ ev: 'new', ...(mode === 'day' ? { at } : {}) })}><Plus size={16} />Event</Button>
+          <Segments label="Show" value={mode} set={(v) => setQ({ cal: v, at: month ? q.get('at') : seen === s.today || (v === 'day' && seen <= s.today && s.today < addDays(seen, 7)) ? null : seen })} options={[['day', 'Day'], ['week', 'Week'], ['month', 'Month']]} />
+          <Icon label="Earlier" onClick={() => shift(-1)}><ChevronLeft size={18} /></Icon><Button tip="Go back to today" small onClick={() => to(s.today)}>Today</Button><Icon label="Later" onClick={() => shift(1)}><ChevronRight size={18} /></Icon>
+          {!phone && !month && <Button tip={tray ? 'Hide the side list' : 'Tasks to drag onto a day, logged time and which calendars show'} aria-expanded={tray} onClick={() => { setTray(!tray); localStorage.setItem('navi.tray', tray ? '0' : '1') }}><PanelRight size={16} />Side list</Button>}
+          <Button tip="Add an event" kind="main" onClick={() => setQ({ ev: 'new', ...(mode === 'day' ? { at: seen } : {}) })}><Plus size={16} />Event</Button>
         </div></header>
       <Conflicts />
       <div className="calwrap">
-        {mode === 'month' ? <Month start={start} month={at.slice(0, 7)} events={events} /> : <Grid days={range(start, n)} events={events} actual={actual} />}
-        {!phone && mode !== 'month' && (
-          <aside className="tray"><Toggle label="Show what I did" hint="Logged time beside the plan" on={actual} set={(v) => { setActual(v); localStorage.setItem('navi.actual', v ? '1' : '0') }} />
+        {month ? <Month start={start} month={at.slice(0, 7)} events={events} /> : <Grid key={mode} per={mode === 'day' ? 1 : 7} day={at} jump={jump} actual={actual} see={setSeen} />}
+        {!phone && !month && tray && (
+          <aside className="tray" aria-label="Side list"><Toggle label="Show what I did" hint="Logged time beside the plan" on={actual} set={(v) => { setActual(v); localStorage.setItem('navi.actual', v ? '1' : '0') }} />
             <h3>Drag onto a day</h3>{loose.slice(0, 20).map((t) => <TrayTask key={t.id} t={t} />)}{!loose.length && <p className="dim">Every open task has a slot.</p>}
             {s.calendars.length > 1 && <><h3>Calendars</h3>{s.calendars.map((c) => <label key={c.id} className="check"><input type="checkbox" checked={c.visible} style={{ accentColor: paint(c.color) }} onChange={(e) => act('PATCH', `/calendars/${c.id}`, { visible: e.target.checked })} />{c.name}</label>)}</>}
           </aside>
@@ -187,7 +259,7 @@ function Month({ start, month, events }: { start: string; month: string; events:
       {days.map((d) => { const es = on(d); return (
         <div key={d} className={(d.slice(0, 7) !== month ? 'out ' : '') + (d === s.today ? 'now' : '')}>
           <button type="button" className="plain dnum" data-tip="Show just this day" aria-label={monthDay(d)} onClick={() => setQ({ at: d, cal: 'day' })}>{+d.slice(8)}</button>
-          {es.slice(0, es.length > 4 ? 3 : 4).map((e) => <button key={e.event_id + e.original_start} type="button" className={'mev' + (e.all_day ? ' all' : '')} style={{ '--c': color(s, e) } as any} onClick={() => setQ({ ev: e.event_id, orig: e.original_start })}>{!e.all_day && <small>{clockShort(wall(e.starts_at, s.tz))}</small>}{e.title}</button>)}
+          {es.slice(0, es.length > 4 ? 3 : 4).map((e) => <button key={e.event_id + e.original_start} type="button" className={'mev' + (e.all_day ? ' all' : '')} style={{ '--c': color(s, e) } as any} onClick={() => openEvent(e)}>{!e.all_day && <small>{clockShort(wall(e.starts_at, s.tz))}</small>}{e.title}</button>)}
           {es.length > 4 && <button type="button" className="more" onClick={() => setQ({ at: d, cal: 'day' })}>{es.length - 3} more</button>}
         </div>) })}
     </div>
@@ -209,7 +281,7 @@ export function CalendarCard({ scope }: { scope: string | null }) {
   const ids = within(index(s.objects), scope)
   const r = useRange(s.today, addDays(s.today, 9))
   const items: { d: string; t: string; text: string; run: () => void; c: string }[] = []
-  for (const e of r?.events ?? []) if (visible(s, e) && (!ids || (e.task_id && ids.has(e.task_id)))) items.push({ d: e.all_day ? (e.date! < s.today ? s.today : e.date!) : wall(e.starts_at, s.tz).slice(0, 10), t: e.all_day ? '' : wall(e.starts_at, s.tz).slice(11), text: e.title, run: () => setQ({ ev: e.event_id, orig: e.original_start }), c: color(s, e) })
+  for (const e of r?.events ?? []) if (visible(s, e) && (!ids || (e.task_id && ids.has(e.task_id)))) items.push({ d: e.all_day ? (e.date! < s.today ? s.today : e.date!) : wall(e.starts_at, s.tz).slice(0, 10), t: e.all_day ? '' : wall(e.starts_at, s.tz).slice(11), text: e.title, run: () => openEvent(e), c: color(s, e) })
   for (const t of s.tasks) if (isOpen(t) && t.due_on && t.due_on <= addDays(s.today, 9) && (!ids || ids.has(t.id))) items.push({ d: t.due_on < s.today ? s.today : t.due_on, t: t.due_time ?? '', text: `${t.title} due`, run: () => open(t.id), c: 'var(--line2)' })
   items.sort((a, b) => a.d.localeCompare(b.d) || a.t.localeCompare(b.t))
   if (!items.length) return <p className="dim">Nothing coming up.</p>
@@ -225,12 +297,13 @@ export function EventDialog() {
   const id = q.get('ev')!
   const orig = q.get('orig')
   const { data } = useQuery<any>(id === 'new' ? null : `/events/${id}`)
-  const close = () => setQ({ ev: null, orig: null, to: null, task: null, ...(q.get('at')?.includes('T') ? { at: q.get('at')!.slice(0, 10) === s.today ? null : q.get('at')!.slice(0, 10) } : {}) })
+  // moved: the appearance that was open may not be where it was.
+  const close = (moved?: boolean) => id !== 'new' && !moved ? setQ({ edit: null }) : setQ({ ev: null, orig: null, to: null, task: null, edit: null, ...(q.get('at')?.includes('T') ? { at: q.get('at')!.slice(0, 10) === s.today ? null : q.get('at')!.slice(0, 10) } : {}) })
   if (id !== 'new' && !data) return null
   return <EventForm key={id + orig} id={id} orig={orig} data={data} close={close} at={q.get('at')} to={q.get('to')} task={q.get('task')} />
 }
 
-function EventForm({ id, orig, data, close, at, to, task }: { id: string; orig: string | null; data: any; close: () => void; at: string | null; to: string | null; task: string | null }) {
+function EventForm({ id, orig, data, close, at, to, task }: { id: string; orig: string | null; data: any; close: (moved?: boolean) => void; at: string | null; to: string | null; task: string | null }) {
   const s = useS()
   const ov = data?.overrides?.find((o: any) => o.original_start === orig)
   const linked = s.tasks.find((t) => t.id === (task ?? data?.task_id))
@@ -269,14 +342,14 @@ function EventForm({ id, orig, data, close, at, to, task }: { id: string; orig: 
       body.start = a + f.a.slice(10); body.end = addDays(a, len) + f.b.slice(10)
     } else { body.start = f.a; body.end = f.b }
     if (linked && !data) body.task_id = linked.id
-    if (await act(data ? 'PATCH' : 'POST', data ? `/events/${id}${one ? '?original=' + encodeURIComponent(orig!) : ''}` : '/events', body)) close()
+    if (await act(data ? 'PATCH' : 'POST', data ? `/events/${id}${one ? '?original=' + encodeURIComponent(orig!) : ''}` : '/events', body)) close(!data || (!one && !!data.rrule))
   }
   const remove = async () => {
     const one = data.rrule && orig && scope === 'one'
-    if (await act('DELETE', `/events/${id}${one ? '?original=' + encodeURIComponent(orig!) : ''}`)) { close(); toast(one ? 'Removed this one' : 'Event deleted') }
+    if (await act('DELETE', `/events/${id}${one ? '?original=' + encodeURIComponent(orig!) : ''}`)) { close(true); toast(one ? 'Removed this one' : 'Event deleted') }
   }
   return (
-    <Dialog title={data ? (ro ? 'Event' : 'Edit event') : 'New event'} close={close}>
+    <Dialog title={data ? (ro ? 'Event' : 'Edit event') : 'New event'} close={() => close()}>
       <form onSubmit={(e) => { e.preventDefault(); void save() }}>
         {ro && <p className="note">This is on a calendar Navi only reads. Change it where it was made.</p>}
         <fieldset disabled={ro}>

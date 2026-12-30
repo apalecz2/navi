@@ -387,6 +387,17 @@ func (a *API) Mount(mux *http.ServeMux) {
 	route("PATCH /events/{id}", handle(a, func(ctx context.Context, r *http.Request, in workspace.EventInput) (store.Event, error) {
 		return a.ws.UpdateEvent(ctx, id(r), q(r, "original"), in)
 	}))
+	route("GET /events/{id}/on", handle(a, func(ctx context.Context, r *http.Request, _ none) (workspace.Instance, error) {
+		return a.ws.Appearance(ctx, id(r), q(r, "original"))
+	}))
+	type during struct {
+		Original string `json:"original_start"`
+		ObjectID string `json:"object_id"`
+		On       bool   `json:"on"`
+	}
+	route("POST /events/{id}/done", handle(a, func(ctx context.Context, r *http.Request, in during) (none, error) {
+		return none{}, a.ws.LinkEvent(ctx, id(r), in.Original, in.ObjectID, in.On)
+	}))
 	route("DELETE /events/{id}", handle(a, func(ctx context.Context, r *http.Request, _ none) (none, error) {
 		return none{}, a.ws.DeleteEvent(ctx, id(r), q(r, "original"))
 	}))

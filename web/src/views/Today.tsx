@@ -1,8 +1,9 @@
 import { ArrowRight, ChevronLeft, ChevronRight, MapPin, Plus } from 'lucide-react'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
+import { sayNow } from '../EventPanel'
 import { addDays, clock, colorOf, dur, index, longDay, mins, paint, relDay, wall, within } from '../lib'
 import { dayOf, HabitRow, isFlexible, isOpen, paused, startTimer, TaskAdd, TaskRow } from '../parts'
-import { go, open, setQ, useLoc } from '../router'
+import { go, open, openEvent, setQ, useLoc } from '../router'
 import { act, setDay, setTask, useQuery, useRange, useS } from '../store'
 import type { Habit, Instance, Note, Task, Tracker } from '../types'
 import { Button, Edit, Empty, Icon, useNow } from '../ui'
@@ -142,24 +143,40 @@ function Suggest({ have }: { have: Task[] }) {
 function Schedule({ events, date }: { events: Instance[]; date: string }) {
   const s = useS()
   const now = useNow()
+  const busy = events.some((e) => sayNow(e, now).on)
+  const next = events.findIndex((e) => !e.all_day && Date.parse(e.starts_at) > now)
+  // Between events, a line says where the day has got to.
+  const line = date !== s.today || busy || !events.some((e) => !e.all_day) ? -1 : next < 0 ? events.length : next
   return (
     <section aria-labelledby="h-sched">
       <h2 id="h-sched">Calendar <Icon label="Add an event" onClick={() => setQ({ ev: 'new', at: date })}><Plus size={16} /></Icon></h2>
       {events.length === 0 ? <p className="dim">Nothing booked.</p> : (
         <ul className="agenda">
-          {events.map((e) => (
-            <li key={e.event_id + e.original_start} className={!e.all_day && Date.parse(e.ends_at) < now ? 'past' : ''}>
-              <time>{e.all_day ? 'All day' : clock(wall(e.starts_at, s.tz))}</time>
-              <i style={{ background: paint(s.calendars.find((c) => c.id === e.calendar_id)?.color) }} />
-              <button type="button" className="plain" data-tip="Open details" onClick={() => setQ({ ev: e.event_id, orig: e.original_start })}><b>{e.title}</b>
-                <small>{[!e.all_day && dur((Date.parse(e.ends_at) - Date.parse(e.starts_at)) / 6e4), e.location].filter(Boolean).join(' · ')}</small></button>
-              {e.location.startsWith('http') ? <a href={e.location} target="_blank" rel="noreferrer noopener">Join</a> : e.location && <MapPin size={14} aria-hidden />}
-            </li>
-          ))}
+          {events.map((e, i) => {
+            const at = sayNow(e, now), past = !e.all_day && Date.parse(e.ends_at) <= now
+            return <Fragment key={e.event_id + e.original_start}>
+              {i === line && <NowLine now={now} next={e} />}
+              <li className={past ? 'past' : at.on ? 'current' : ''} aria-current={at.on ? 'time' : undefined}>
+                <time>{e.all_day ? 'All day' : clock(wall(e.starts_at, s.tz))}</time>
+                <i style={{ background: paint(s.calendars.find((c) => c.id === e.calendar_id)?.color) }} />
+                <button type="button" className="plain" data-tip="Open details" onClick={() => openEvent(e)}><b>{e.title}</b>
+                  {at.on && <strong>{at.text}</strong>}
+                  <small>{[!e.all_day && (at.on ? `until ${clock(wall(e.ends_at, s.tz))}` : dur((Date.parse(e.ends_at) - Date.parse(e.starts_at)) / 6e4)), i === next && busy && at.text.toLowerCase(), !e.location.startsWith('http') && e.location].filter(Boolean).join(' · ')}</small>
+                  {at.on && <meter min={0} max={1} value={(now - Date.parse(e.starts_at)) / (Date.parse(e.ends_at) - Date.parse(e.starts_at))} aria-label="How far through" />}</button>
+                {e.location.startsWith('http') ? <a href={e.location} target="_blank" rel="noreferrer noopener">Join</a> : e.location && <MapPin size={14} aria-hidden />}
+              </li>
+            </Fragment>
+          })}
+          {line === events.length && <NowLine now={now} />}
         </ul>
       )}
     </section>
   )
+}
+
+function NowLine({ now, next }: { now: number; next?: Instance }) {
+  const s = useS()
+  return <li className="nowrow"><time>{clock(wall(now, s.tz))}</time><i /><span>{next ? `Free for ${dur(Math.ceil((Date.parse(next.starts_at) - now) / 6e4))}` : 'Nothing more today'}</span></li>
 }
 
 function QuickTimers() {

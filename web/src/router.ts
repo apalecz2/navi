@@ -23,4 +23,6 @@ export function setQ(p: Record<string, string | null>, replace = false) {
 }
 export const useLoc = () => useSyncExternalStore((f) => (subs.add(f), () => void subs.delete(f)), () => snap)
 /** Opens something's details. day is for a habit looked at on another day. */
-export const open = (id: string | null, day: string | null = null) => setQ({ o: id, ev: null, day })
+export const open = (id: string | null, day: string | null = null) => setQ({ o: id, ev: null, orig: null, edit: null, day })
+/** Opens one appearance of an event. */
+export const openEvent = (e: { event_id: string; original_start: string }) => setQ({ ev: e.event_id, orig: e.original_start, o: null, day: null, edit: null })

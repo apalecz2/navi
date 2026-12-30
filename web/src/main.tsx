@@ -12,6 +12,7 @@ import { go, setQ, useLoc } from './router'
 import { Search } from './Search'
 import { act, dismiss, start, undo, useStore } from './store'
 import { Button, Icon, Menu, Tips, usePhone } from './ui'
+import { EventPanel } from './EventPanel'
 import { CalendarPage, EventDialog } from './views/Calendar'
 import { HabitsPage } from './views/Habits'
 import { TimeDialog, TimePage, TimerDialog } from './views/Time'
@@ -67,8 +68,9 @@ function App() {
   const main = path.startsWith('/map') ? <MapPage id={path.slice(5) || null} /> : path === '/today' ? <Today /> : path === '/habits' ? <HabitsPage /> : path === '/board' ? <BoardPage /> : path === '/calendar' ? <CalendarPage />
     : path === '/time' ? <TimePage /> : path === '/goals' ? <GoalsPage /> : path === '/review' ? <ReviewPage /> : path === '/settings' ? <SettingsPage /> : path.startsWith('/workout/') ? <WorkoutPage id={path.slice(9)} /> : path === '/' ? null : <div className="page"><h1>Nothing at this address</h1><p><Button tip="Open the top of the map" onClick={() => go('/map')}>Go to the map</Button></p></div>
   const nav = phone ? pages.filter(([p]) => phonePages.includes(p)).sort((a, b) => phonePages.indexOf(a[0]) - phonePages.indexOf(b[0])) : pages
+  const onEvent = !!q.get('ev') && q.get('ev') !== 'new'
   return (
-    <div className={'app' + (q.get('o') ? ' withpanel' : '')}>
+    <div className={'app' + (q.get('o') || onEvent ? ' withpanel' : '')}>
       <nav className="rail" aria-label="Main">
         {nav.map(([to, name, I]) => <a key={to} href={to} data-tip={about[to]} aria-current={page?.[0] === to ? 'page' : undefined} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); go(to) }}><I size={19} aria-hidden /><span>{name}</span></a>)}
         <span className="grow" />
@@ -85,9 +87,9 @@ function App() {
         <Icon label="Add" tip="Add a task, habit, note and more (N)" className="plus" onClick={() => setQ({ add: 'task' })}><Plus size={19} /></Icon>
       </div>
       <main><Catch key={path} close={path === '/today' ? undefined : () => go('/today')}><Suspense fallback={<div className="boot"><span className="spinner" /></div>}>{main}</Suspense></Catch></main>
-      {q.get('o') && <Catch key={q.get('o')} panel close={() => setQ({ o: null })}><Panel key={q.get('o')} /></Catch>}
+      {onEvent ? <Catch key={'e' + q.get('ev')} panel close={() => setQ({ ev: null, orig: null })}><EventPanel key={q.get('ev')! + q.get('orig')} /></Catch> : q.get('o') && <Catch key={q.get('o')} panel close={() => setQ({ o: null })}><Panel key={q.get('o')} /></Catch>}
       {q.get('add') && q.get('add') !== '1' && <AddDialog />}
-      {q.get('ev') && <EventDialog />}
+      {q.get('ev') && (!onEvent || q.get('edit')) && <EventDialog />}
       {q.get('time') && <TimeDialog />}
       {q.get('timer') && <TimerDialog />}
       {q.get('find') && <Search />}

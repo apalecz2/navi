@@ -413,6 +413,62 @@ func (s *Store) PurgeEvent(ctx context.Context, id string) error {
 	})
 }
 
+// EventLink is a thing done during one appearance of an event. OriginalStart is
+// empty for an event that does not repeat.
+type EventLink struct {
+	EventID       string `json:"-"`
+	OriginalStart string `json:"-"`
+	ID            string `json:"id"`
+	Type          string `json:"type"`
+	Title         string `json:"title"`
+}
+
+// EventLinks returns every link to something not archived, oldest first.
+func (s *Store) EventLinks(ctx context.Context) ([]EventLink, error) {
+	return collect(ctx, s.reader, func(l *EventLink) []any {
+		return []any{&l.EventID, &l.OriginalStart, &l.ID, &l.Type, &l.Title}
+	}, `SELECT l.event_id, l.original_start, o.id, o.type, o.title FROM event_links l JOIN objects o ON o.id = l.object_id AND o.archived_at IS NULL ORDER BY l.created_at, o.id`)
+}
+
+// SetEventLink links a thing to one appearance, or takes the link away.
+func (s *Store) SetEventLink(ctx context.Context, eventID, original, objectID string, on bool) error {
+	return s.wtx(ctx, func(tx *sql.Tx) error {
+		if !on {
+			_, err := tx.ExecContext(ctx, `DELETE FROM event_links WHERE event_id = ? AND original_start = ? AND object_id = ?`, eventID, original, objectID)
+			return err
+		}
+		return affected(tx.ExecContext(ctx, `INSERT INTO event_links (event_id, original_start, object_id, created_at)
+SELECT ?, ?, id, ? FROM objects WHERE id = ? AND archived_at IS NULL ON CONFLICT DO UPDATE SET created_at = created_at`, eventID, original, domain.FormatTime(time.Now()), objectID))
+	})
+}
+
+// MoveEventKeys renames the appearances of an event that links and logged time
+// name, for when the event itself moved.
+func (s *Store) MoveEventKeys(ctx context.Context, eventID string, to func(string) string) error {
+	return s.wtx(ctx, func(tx *sql.Tx) error {
+		for _, t := range [][2]string{{"event_links", "original_start"}, {"time_entries", "event_start"}} {
+			keys, err := collect(ctx, tx, func(k *string) []any { return []any{k} }, `SELECT DISTINCT `+t[1]+` FROM `+t[0]+` WHERE event_id = ? AND `+t[1]+` IS NOT NULL`, eventID)
+			if err != nil {
+				return err
+			}
+			// Through a name nothing else has, so a move by one week does not run
+			// one appearance into the next.
+			for _, mark := range []string{"~", ""} {
+				for _, k := range keys {
+					from, next := k, "~"+to(k)
+					if mark == "" {
+						from, next = next, to(k)
+					}
+					if _, err := tx.ExecContext(ctx, `UPDATE OR REPLACE `+t[0]+` SET `+t[1]+` = ? WHERE event_id = ? AND `+t[1]+` = ?`, next, eventID, from); err != nil {
+						return fmt.Errorf("store: move event keys: %w", err)
+					}
+				}
+			}
+		}
+		return nil
+	})
+}
+
 // SyncConflict is a value that lost a merge, kept so it can be seen.
 type SyncConflict struct {
 	ID        string `json:"id"`

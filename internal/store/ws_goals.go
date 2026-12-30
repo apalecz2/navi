@@ -374,7 +374,7 @@ func (s *Store) RevokeOAuth(ctx context.Context) error {
 func (s *Store) Export(ctx context.Context) (map[string][]map[string]any, error) {
 	out := map[string][]map[string]any{}
 	for _, table := range []string{"objects", "links", "items", "occurrences", "occurrence_corrections", "tasks", "notes", "trackers", "tracker_logs",
-		"steps", "step_logs", "goals", "goal_series", "goal_updates", "time_categories", "time_entries", "calendars", "events", "event_overrides", "object_events"} {
+		"steps", "step_logs", "goals", "goal_series", "goal_updates", "time_categories", "time_entries", "calendars", "events", "event_overrides", "event_links", "object_events"} {
 		rows, err := s.reader.QueryContext(ctx, `SELECT * FROM `+table)
 		if err != nil {
 			return nil, fmt.Errorf("store: export %s: %w", table, err)

@@ -1,4 +1,4 @@
-import { ArrowDownRight, CalendarDays, CircleDot, Flag, FileText, Folder, Hash, Layers, LayoutGrid, MoreHorizontal, Play, Repeat, Shapes, Square, SquareCheck, Target, Timer, Type } from 'lucide-react'
+import { ArrowDownRight, CalendarDays, CircleDot, Flag, FileText, Folder, Hash, Layers, LayoutGrid, MoreHorizontal, Play, Repeat, Shapes, Square, SquareCheck, Target, Timer, Type, Plus } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { capture } from './capture'
 import { sayRepeat } from './repeat'
@@ -28,6 +28,23 @@ export function dayOf(days: HabitDay[], id: string, date: string) {
 export function openObject(o: Obj) {
   if (isContainer(o.type)) go('/map/' + o.id)
   else open(o.id)
+}
+
+/** Finds a thing by name as you type; make offers to add what was typed instead. */
+export function Finder({ label, types, not = [], pick, make }: { label: string; types: ObjType[]; not?: string[]; pick: (o: Obj) => void; make?: { text: string; run: (title: string) => void } }) {
+  const s = useS()
+  const ix = index(s.objects)
+  const [v, setV] = useState('')
+  const q = v.trim().toLowerCase()
+  const doneAt = (id: string) => s.tasks.find((t) => t.id === id)?.completed_at ?? ''
+  const hits = q ? s.objects.filter((o) => types.includes(o.type) && !not.includes(o.id) && o.title.toLowerCase().includes(q))
+    .sort((a, b) => +b.title.toLowerCase().startsWith(q) - +a.title.toLowerCase().startsWith(q) || doneAt(b.id).localeCompare(doneAt(a.id))).slice(0, 6) : []
+  const take = (o?: Obj) => { if (o) pick(o); else if (make && q) make.run(v.trim()); else return; setV('') }
+  return (
+    <div className="linkadd"><input value={v} aria-label={label} placeholder={label} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); take(hits[0]) } if (e.key === 'Escape' && v) { e.stopPropagation(); setV('') } }} />
+      {hits.map((o) => <button key={o.id} type="button" className="hit" onClick={() => take(o)}><TypeIcon type={o.type} />{o.title}<small>{pathOf(ix, o.parent_id).map((p) => p.title).join(' / ')}</small></button>)}
+      {q && make && <button type="button" className="hit" onClick={() => take()}><Plus size={15} />Add “{v.trim()}” {make.text}</button>}</div>
+  )
 }
 
 // --- habits ------------------------------------------------------------------

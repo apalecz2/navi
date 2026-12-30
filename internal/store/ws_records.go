@@ -13,7 +13,8 @@ import (
 
 // --- tasks ---
 
-// Task is one-off work. Title, parent and place are its object's.
+// Task is work to be done once. A repeating one makes its successor when it is
+// finished. Title, parent and place are its object's.
 type Task struct {
 	ID              string  `json:"id"`
 	ParentID        *string `json:"parent_id"`
@@ -28,17 +29,28 @@ type Task struct {
 	CompletedAt     *string `json:"completed_at"`
 	CreatedAt       string  `json:"created_at"`
 	UpdatedAt       string  `json:"updated_at"`
+
+	Repeat    string   `json:"repeat"`     // a repeat rule, or empty
+	SeriesID  *string  `json:"series_id"`  // shared by every task of one repeat
+	AppearsOn *string  `json:"appears_on"` // local date before which it is not shown
+	Reminders []string `json:"reminders"`
+}
+
+// Hidden reports whether this is a repeat whose turn has not come yet.
+func (t Task) Hidden(today string) bool {
+	return t.Open() && t.AppearsOn != nil && *t.AppearsOn > today
 }
 
 // Open reports whether the task still needs doing.
 func (t Task) Open() bool { return t.Status != "done" && t.Status != "dropped" }
 
 const taskSelect = `SELECT t.id, o.parent_id, o.title, t.status, t.priority, t.estimate_minutes, t.due_on, t.due_time,
-  t.focus_on, t.notes, t.completed_at, o.created_at, o.updated_at FROM tasks t JOIN objects o ON o.id = t.id `
+  t.focus_on, t.notes, t.completed_at, o.created_at, o.updated_at, t.repeat, t.series_id, t.appears_on, t.reminders FROM tasks t JOIN objects o ON o.id = t.id `
 
 func taskDest(t *Task) []any {
 	return []any{&t.ID, &t.ParentID, &t.Title, &t.Status, &t.Priority, &t.EstimateMinutes, &t.DueOn, &t.DueTime,
-		&t.FocusOn, &t.Notes, &t.CompletedAt, &t.CreatedAt, &t.UpdatedAt}
+		&t.FocusOn, &t.Notes, &t.CompletedAt, &t.CreatedAt, &t.UpdatedAt,
+		&t.Repeat, &t.SeriesID, &t.AppearsOn, (*jsonStrings)(&t.Reminders)}
 }
 
 // ListTasks returns every live task.
@@ -78,8 +90,14 @@ func (s *Store) CreateTask(ctx context.Context, n NewObject, f Fields) (Task, er
 	return s.GetTask(ctx, id)
 }
 
+// Follow is what else changes when a repeating task is closed or reopened.
+type Follow struct {
+	Next   Fields // the next task's own fields; nil makes none
+	Reopen bool   // the task is open again, so the one made after it goes
+}
+
 // PatchTask changes a task's own fields. completed_at follows status.
-func (s *Store) PatchTask(ctx context.Context, id string, f Fields) (Task, error) {
+func (s *Store) PatchTask(ctx context.Context, id string, f Fields, and Follow) (Task, error) {
 	if st, ok := f["status"].(string); ok {
 		f["completed_at"] = nil
 		if st == "done" {
@@ -92,11 +110,57 @@ func (s *Store) PatchTask(ctx context.Context, id string, f Fields) (Task, error
 			}
 		}
 	}
-	err := s.wtx(ctx, func(tx *sql.Tx) error { return patchTx(ctx, tx, "task", id, "", f) })
+	err := s.wtx(ctx, func(tx *sql.Tx) error {
+		if err := patchTx(ctx, tx, "task", id, "", f); err != nil {
+			return err
+		}
+		return followTx(ctx, tx, id, and)
+	})
 	if err != nil {
 		return Task{}, err
 	}
 	return s.GetTask(ctx, id)
+}
+
+func followTx(ctx context.Context, tx dbtx, id string, and Follow) error {
+	if and.Next == nil && !and.Reopen {
+		return nil
+	}
+	t, err := one(ctx, tx, taskDest, taskSelect+`WHERE t.id = ?`, id)
+	if err != nil || t.SeriesID == nil {
+		return err
+	}
+	open, err := collect(ctx, tx, taskDest, taskSelect+`WHERE t.series_id = ? AND t.id <> ? AND t.status NOT IN ('done','dropped') AND o.archived_at IS NULL`, *t.SeriesID, id)
+	if err != nil {
+		return err
+	}
+	if and.Reopen {
+		for _, x := range open {
+			if x.CreatedAt >= t.CreatedAt {
+				if err := patchTx(ctx, tx, "object", x.ID, "archived", Fields{"archived_at": domain.FormatTime(time.Now())}); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if len(open) > 0 {
+		return nil // its successor is already there
+	}
+	o, err := one(ctx, tx, objectDest, `SELECT `+objectCols+` FROM objects WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	// It takes the finished one's place on the map.
+	n, err := insertObjectTx(ctx, tx, NewObject{Type: "task", Title: o.Title, ParentID: o.ParentID, X: &o.X, Y: &o.Y, W: o.W, H: o.H, Color: o.Color, Props: o.Props})
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO tasks (id) VALUES (?)`, n.ID); err != nil {
+		return fmt.Errorf("store: repeat task: %w", err)
+	}
+	and.Next["series_id"] = *t.SeriesID
+	return patchTx(ctx, tx, "task", n.ID, "planned", and.Next)
 }
 
 // TaskEvents returns the whole history of every task, oldest first, for

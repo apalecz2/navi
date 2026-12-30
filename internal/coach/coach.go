@@ -197,43 +197,90 @@ func (c *Coach) taskReminders(ctx context.Context, d *day) error {
 		return err
 	}
 	for _, t := range tasks {
-		if !t.Open() || t.DueOn == nil || t.DueTime == nil {
+		if !t.Open() {
 			continue
 		}
-		at, err := time.ParseInLocation("2006-01-02 15:04", *t.DueOn+" "+*t.DueTime, d.loc)
-		if err != nil || d.now.Before(at) || d.now.After(at.Add(6*time.Hour)) {
+		due, hm := "", ""
+		if t.DueOn != nil {
+			due = *t.DueOn
+		}
+		if t.DueTime != nil {
+			hm = *t.DueTime
+		}
+		at, ok := domain.LatestReminder(t.Reminders, due, hm, d.local)
+		if !ok || d.now.After(at.Add(6*time.Hour)) {
 			continue
 		}
-		if err := c.say(ctx, d, "task", t.ID, "task:"+t.ID+":"+*t.DueOn+"T"+*t.DueTime, transport.Outbound{Body: t.Title, Buttons: taskButtons(t.ID)}); err != nil {
+		stamp := at.In(d.loc).Format("2006-01-02T15:04")
+		body := t.Title
+		if due != "" && stamp != due+"T"+hm {
+			body += "\n" + dueWords(due, hm, d)
+		}
+		if err := c.say(ctx, d, "task", t.ID, "task:"+t.ID+":"+stamp, transport.Outbound{Body: body, Buttons: taskButtons(t.ID)}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// dueWords is when a task is due, for a reminder that comes at another time.
+func dueWords(due, hm string, d *day) string {
+	out := "Due " + dayWord(due, d.local.Format(domain.DateLayout))
+	if hm != "" {
+		out += " at " + domain.Spoken(hm)
+	}
+	return out
+}
+
+func dayWord(date, today string) string {
+	a, err1 := time.Parse(domain.DateLayout, date)
+	b, err2 := time.Parse(domain.DateLayout, today)
+	if err1 != nil || err2 != nil {
+		return date
+	}
+	switch int(a.Sub(b).Hours() / 24) {
+	case -1:
+		return "yesterday"
+	case 0:
+		return "today"
+	case 1:
+		return "tomorrow"
+	}
+	return a.Format("Mon, Jan 2")
+}
+
 func (c *Coach) eventReminders(ctx context.Context, d *day) error {
 	from := d.local.Format(domain.DateLayout)
-	evs, err := c.ws.Events(ctx, from, d.local.AddDate(0, 0, 3).Format(domain.DateLayout))
+	evs, err := c.ws.Events(ctx, from, d.local.AddDate(0, 0, domain.MaxRemindDays+1).Format(domain.DateLayout))
 	if err != nil {
 		return err
 	}
 	for _, e := range evs {
-		if e.RemindMinutes == nil {
+		if len(e.Reminders) == 0 {
 			continue
 		}
-		at, _ := domain.ParseTime(e.StartsAt)
-		when := at.Add(-time.Duration(*e.RemindMinutes) * time.Minute)
-		if d.now.Before(when) || !d.now.Before(at.Add(5*time.Minute)) {
+		start, _ := domain.ParseTime(e.StartsAt)
+		on, hm := e.Date, ""
+		if !e.AllDay {
+			on, hm = start.In(d.loc).Format(domain.DateLayout), start.In(d.loc).Format("15:04")
+		}
+		at, ok := domain.LatestReminder(e.Reminders, on, hm, d.local)
+		// A late reminder is still useful until the thing has begun.
+		until := start.Add(5 * time.Minute)
+		if e.AllDay || !at.Before(start) {
+			until = at.Add(6 * time.Hour)
+		}
+		if !ok || !d.now.Before(until) {
 			continue
 		}
-		body := e.Title + ", " + clock(at, d)
+		body := e.Title + ", " + clock(start, d)
 		if e.AllDay {
-			body = e.Title + ", " + e.Date
+			body = e.Title + ", " + dayWord(e.Date, from)
 		}
 		if e.Location != "" {
 			body += "\n" + e.Location
 		}
-		if err := c.say(ctx, d, "event", e.EventID, "event:"+e.EventID+":"+e.StartsAt, transport.Outbound{Body: body}); err != nil {
+		if err := c.say(ctx, d, "event", e.EventID, "event:"+e.EventID+":"+e.StartsAt+":"+at.In(d.loc).Format("2006-01-02T15:04"), transport.Outbound{Body: body}); err != nil {
 			return err
 		}
 	}
@@ -285,6 +332,8 @@ func (c *Coach) plan(ctx context.Context, d *day) (string, error) {
 		late := ""
 		if t.DueOn != nil && *t.DueOn < d.today {
 			late = " (overdue)"
+		} else if t.DueOn != nil && *t.DueOn == d.today && t.DueTime != nil {
+			late = " (by " + domain.Spoken(*t.DueTime) + ")"
 		}
 		fmt.Fprintf(&b, "• %s%s\n", t.Title, late)
 	}

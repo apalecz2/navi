@@ -240,8 +240,9 @@ func (x *srv) register(s *mcp.Server) {
 					return nil, err
 				}
 			}
+			today := x.day(ctx, "")
 			tasks = slices.DeleteFunc(tasks, func(t store.Task) bool {
-				return in.Status == "" && !t.Open() || in.Status != "" && t.Status != in.Status ||
+				return t.Hidden(today) || in.Status == "" && !t.Open() || in.Status != "" && t.Status != in.Status ||
 					in.Within != "" && !slices.Contains(inside, t.ID) || in.DueBefore != "" && (t.DueOn == nil || *t.DueOn > in.DueBefore)
 			})
 			return m{"count": len(tasks), "tasks": tasks[:min(200, len(tasks))]}, nil
@@ -270,6 +271,9 @@ func (x *srv) register(s *mcp.Server) {
 						v[k] = t
 					}
 				}
+				if len(e.Reminders) > 0 {
+					v["reminders"] = e.Reminders
+				}
 				if e.ReadOnly {
 					v["read_only"] = true
 				}
@@ -295,20 +299,22 @@ func (x *srv) register(s *mcp.Server) {
 		})
 
 	// --- making ---
-	add(s, x, "create_task", "Add a task", "Add one-off work. due_time makes Navi remind the person then. focus_on puts it on that day's list.", write,
+	add(s, x, "create_task", "Add a task", "Add work to be done once, or a chore that comes back with repeat. Use this rather than a habit for anything without a streak to keep, such as timesheets every Friday: the next one shows up when its week starts, and a missed one stays until it is done. due_time reminds the person then unless reminders says otherwise. focus_on puts it on that day's list.", write,
 		func(ctx context.Context, in struct {
 			place
-			Title           string `json:"title"`
-			Notes           string `json:"notes,omitempty"`
-			Status          string `json:"status,omitempty" jsonschema:"backlog, todo (default), doing or waiting"`
-			Priority        int    `json:"priority,omitempty" jsonschema:"0 none to 3 high"`
-			EstimateMinutes int    `json:"estimate_minutes,omitempty"`
-			DueOn           string `json:"due_on,omitempty"`
-			DueTime         string `json:"due_time,omitempty"`
-			FocusOn         string `json:"focus_on,omitempty"`
+			Title           string    `json:"title"`
+			Notes           string    `json:"notes,omitempty"`
+			Status          string    `json:"status,omitempty" jsonschema:"backlog, todo (default), doing or waiting"`
+			Priority        int       `json:"priority,omitempty" jsonschema:"0 none to 3 high"`
+			EstimateMinutes int       `json:"estimate_minutes,omitempty"`
+			DueOn           string    `json:"due_on,omitempty"`
+			DueTime         string    `json:"due_time,omitempty"`
+			FocusOn         string    `json:"focus_on,omitempty"`
+			Repeat          string    `json:"repeat,omitempty" jsonschema:"repeat rule such as FREQ=WEEKLY;BYDAY=FR, FREQ=DAILY or FREQ=MONTHLY;BYMONTHDAY=1; due_on is then the first one"`
+			Reminders       *[]string `json:"reminders,omitempty" jsonschema:"when to remind, any of m:30 (minutes before the time), d:1:09:00 (days before the date at a clock time; d:0:09:00 is that morning) and at:2026-01-31T09:00; replaces what was set"`
 		}) (any, error) {
 			t, err := x.ws.CreateTask(ctx, workspace.TaskInput{Title: &in.Title, Notes: nz(in.Notes), Status: nz(in.Status), Priority: nz(in.Priority),
-				EstimateMinutes: nz(in.EstimateMinutes), DueOn: nz(in.DueOn), DueTime: nz(in.DueTime), FocusOn: nz(in.FocusOn)}, in.at())
+				EstimateMinutes: nz(in.EstimateMinutes), DueOn: nz(in.DueOn), DueTime: nz(in.DueTime), FocusOn: nz(in.FocusOn), Repeat: nz(in.Repeat), Reminders: in.Reminders}, in.at())
 			return x.undoable(ctx, t.ID, m{"task": t}, err)
 		})
 	add(s, x, "create_habit", "Add a habit", "Add something that repeats. Give time and days, or times_per_week for a flexible one. Steps make it a routine or a workout.", write,
@@ -383,21 +389,30 @@ func (x *srv) register(s *mcp.Server) {
 		})
 
 	// --- changing ---
-	add(s, x, "update_task", "Change a task", "Change a task. Only the fields sent change; an empty string clears a date.", same,
+	add(s, x, "update_task", "Change a task", "Change a task. Only the fields sent change; an empty string clears a date. Marking a repeating task done or dropped makes the next one; archive ends the repeat.", same,
 		func(ctx context.Context, in struct {
-			ID              string  `json:"id"`
-			Title           *string `json:"title,omitempty"`
-			Notes           *string `json:"notes,omitempty"`
-			Status          *string `json:"status,omitempty" jsonschema:"backlog, todo, doing, waiting, done or dropped"`
-			Priority        *int    `json:"priority,omitempty"`
-			EstimateMinutes *int    `json:"estimate_minutes,omitempty"`
-			DueOn           *string `json:"due_on,omitempty"`
-			DueTime         *string `json:"due_time,omitempty"`
-			FocusOn         *string `json:"focus_on,omitempty"`
+			ID              string    `json:"id"`
+			Title           *string   `json:"title,omitempty"`
+			Notes           *string   `json:"notes,omitempty"`
+			Status          *string   `json:"status,omitempty" jsonschema:"backlog, todo, doing, waiting, done or dropped"`
+			Priority        *int      `json:"priority,omitempty"`
+			EstimateMinutes *int      `json:"estimate_minutes,omitempty"`
+			DueOn           *string   `json:"due_on,omitempty"`
+			DueTime         *string   `json:"due_time,omitempty"`
+			FocusOn         *string   `json:"focus_on,omitempty"`
+			Repeat          *string   `json:"repeat,omitempty" jsonschema:"repeat rule such as FREQ=WEEKLY;BYDAY=FR; empty stops it repeating"`
+			Reminders       *[]string `json:"reminders,omitempty" jsonschema:"when to remind, any of m:30 (minutes before the time), d:1:09:00 (days before the date at a clock time; d:0:09:00 is that morning) and at:2026-01-31T09:00; replaces what was set"`
 		}) (any, error) {
 			t, err := x.ws.UpdateTask(ctx, in.ID, workspace.TaskInput{Title: in.Title, Notes: in.Notes, Status: in.Status, Priority: in.Priority,
-				EstimateMinutes: in.EstimateMinutes, DueOn: in.DueOn, DueTime: in.DueTime, FocusOn: in.FocusOn})
+				EstimateMinutes: in.EstimateMinutes, DueOn: in.DueOn, DueTime: in.DueTime, FocusOn: in.FocusOn, Repeat: in.Repeat, Reminders: in.Reminders})
 			return x.undoable(ctx, in.ID, m{"task": t}, err)
+		})
+	add(s, x, "habit_to_task", "Turn a habit into a repeating task", "For something kept as a habit that is really a chore, such as timesheets. Makes a repeating task with the same name, place and days, and archives the habit with its history.", same,
+		func(ctx context.Context, in struct {
+			ID string `json:"id"`
+		}) (any, error) {
+			t, err := x.ws.HabitToTask(ctx, in.ID)
+			return x.undoable(ctx, t.ID, m{"task": t}, err)
 		})
 	add(s, x, "update_habit", "Change a habit", "Change a habit's schedule, reminders or routine. Only what is sent changes. steps replaces the whole routine; keep step ids to keep their history.", same,
 		func(ctx context.Context, in struct {
@@ -574,18 +589,18 @@ func (x *srv) register(s *mcp.Server) {
 
 	// --- calendar ---
 	type event struct {
-		Title         *string `json:"title,omitempty"`
-		Start         *string `json:"start,omitempty" jsonschema:"local time, or a date for an all-day event"`
-		End           *string `json:"end,omitempty" jsonschema:"local time, or the last date of an all-day event"`
-		AllDay        *bool   `json:"all_day,omitempty"`
-		RRule         *string `json:"rrule,omitempty" jsonschema:"iCalendar repeat rule such as FREQ=WEEKLY;BYDAY=MO"`
-		Location      *string `json:"location,omitempty"`
-		Notes         *string `json:"notes,omitempty"`
-		RemindMinutes *int    `json:"remind_minutes,omitempty"`
-		TaskID        *string `json:"task_id,omitempty" jsonschema:"set when this blocks out time for a task"`
+		Title     *string   `json:"title,omitempty"`
+		Start     *string   `json:"start,omitempty" jsonschema:"local time, or a date for an all-day event"`
+		End       *string   `json:"end,omitempty" jsonschema:"local time, or the last date of an all-day event"`
+		AllDay    *bool     `json:"all_day,omitempty"`
+		RRule     *string   `json:"rrule,omitempty" jsonschema:"iCalendar repeat rule such as FREQ=WEEKLY;BYDAY=MO"`
+		Location  *string   `json:"location,omitempty"`
+		Notes     *string   `json:"notes,omitempty"`
+		Reminders *[]string `json:"reminders,omitempty" jsonschema:"when to remind, any of m:30 (minutes before the time), d:1:09:00 (days before the date at a clock time; d:0:09:00 is that morning) and at:2026-01-31T09:00; replaces what was set"`
+		TaskID    *string   `json:"task_id,omitempty" jsonschema:"set when this blocks out time for a task"`
 	}
 	input := func(e event) workspace.EventInput {
-		return workspace.EventInput{Title: e.Title, Start: e.Start, End: e.End, AllDay: e.AllDay, RRule: e.RRule, Location: e.Location, Notes: e.Notes, RemindMinutes: e.RemindMinutes, TaskID: e.TaskID}
+		return workspace.EventInput{Title: e.Title, Start: e.Start, End: e.End, AllDay: e.AllDay, RRule: e.RRule, Location: e.Location, Notes: e.Notes, Reminders: e.Reminders, TaskID: e.TaskID}
 	}
 	add(s, x, "create_event", "Add a calendar event", "Add an event to the Navi calendar, which also appears in Apple Calendar when that is connected.", write,
 		func(ctx context.Context, in event) (any, error) {
@@ -674,7 +689,7 @@ func (x *srv) overview(ctx context.Context, date string) (any, error) {
 		return nil, err
 	}
 	tasks = slices.DeleteFunc(tasks, func(t store.Task) bool {
-		return !t.Open() || !(t.Status == "doing" || t.FocusOn != nil && *t.FocusOn <= date || t.DueOn != nil && *t.DueOn <= date)
+		return !t.Open() || t.Hidden(date) || !(t.Status == "doing" || t.FocusOn != nil && *t.FocusOn <= date || t.DueOn != nil && *t.DueOn <= date)
 	})
 	goals, err := x.ws.Goals(ctx)
 	if err != nil {

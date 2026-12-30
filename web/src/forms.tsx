@@ -1,17 +1,17 @@
 import { GripVertical, Plus, X } from 'lucide-react'
 import { useState } from 'react'
 import { capture } from './capture'
-import { addDays, containers, fromUnit, index, toUnit } from './lib'
+import { addDays, containers, fromUnit, index, nowIn, toUnit } from './lib'
+import { DAY_NAMES as NAMES, DAYS } from './repeat'
 import { go, open, setQ, useLoc } from './router'
 import { act, useS } from './store'
 import type { Attrs, ObjType, Schedule, Step } from './types'
 import { Button, Dialog, Field, Icon, Segments, Swatches, Toggle } from './ui'
 import { typeName } from './parts'
+import { Group, Moment, Reminders, RepeatPick } from './when'
 
 // --- schedules ---------------------------------------------------------------
 
-const DAYS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']
-const NAMES: Record<string, string> = { MO: 'Monday', TU: 'Tuesday', WE: 'Wednesday', TH: 'Thursday', FR: 'Friday', SA: 'Saturday', SU: 'Sunday' }
 export type When = { mode: 'days' | 'flex' | 'other'; days: string[]; at: string; count: number; from: string; to: string }
 
 export function readWhen(c?: Schedule): When {
@@ -36,10 +36,10 @@ export function WhenPicker({ w, set, text }: { w: When; set: (w: When) => void; 
       {w.mode === 'other' && <p className="dim">Now: {text}. Choosing a day or time below replaces it.</p>}
       {w.mode === 'flex' ? (
         <div className="three"><Field label="Times a week"><input type="number" min={1} max={7} value={w.count} onChange={(e) => set({ ...w, count: Math.max(1, Math.min(7, +e.target.value || 1)) })} /></Field>
-          <Field label="Not before"><input type="time" value={w.from} onChange={(e) => e.target.value && set({ ...w, from: e.target.value })} /></Field><Field label="Not after"><input type="time" value={w.to} onChange={(e) => e.target.value && set({ ...w, to: e.target.value })} /></Field></div>
+          <Field label="Not before"><Moment kind="time" label="Not before" value={w.from} set={(from) => set({ ...w, from })} /></Field><Field label="Not after"><Moment kind="time" label="Not after" value={w.to} set={(to) => set({ ...w, to })} /></Field></div>
       ) : <>
         <div className="dayset" role="group" aria-label="Days">{DAYS.map((d) => <button key={d} type="button" aria-pressed={w.mode === 'days' && w.days.includes(d)} aria-label={NAMES[d]} onClick={() => { const had = w.days.includes(d); const days = had ? w.days.filter((x) => x !== d) : [...w.days, d]; if (days.length) set({ ...w, mode: 'days', days }) }}>{NAMES[d][0]}</button>)}</div>
-        <Field label="At"><input type="time" value={w.at} onChange={(e) => e.target.value && set({ ...w, mode: 'days', at: e.target.value })} /></Field>
+        <Field label="At"><Moment kind="time" label="At" value={w.at} set={(at) => set({ ...w, mode: 'days', at })} /></Field>
       </>}
     </div>
   )
@@ -80,6 +80,9 @@ export function HabitExtras({ a, set }: { a: Attrs; set: (a: Attrs) => void }) {
   </>
 }
 
+export const PrioritySelect = ({ value, set }: { value: number; set: (v: number) => void }) =>
+  <select value={value} onChange={(e) => set(+e.target.value)}><option value={0}>None</option><option value={1}>Low</option><option value={2}>Medium</option><option value={3}>High</option></select>
+
 // --- goals -------------------------------------------------------------------
 
 export function ScopeSelect({ value, set, metric }: { value: string; set: (v: string) => void; metric: string }) {
@@ -118,6 +121,13 @@ export function AddDialog() {
   const [t, setT] = useState({ unit: '', target: '', direction: 'up' })
   const [color, setColor] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // What the name says fills the boxes in, until one is set by hand.
+  const said = capture(title, ...nowIn(s.tz))
+  const [own, setOwn] = useState<{ due?: string; repeat?: string; reminders?: string[]; priority?: number; estimate?: number }>({})
+  const due = own.due ?? (said.due_on ? said.due_on + (said.due_time ? 'T' + said.due_time : '') : '')
+  const repeat = own.repeat ?? said.repeat ?? '', priority = own.priority ?? said.priority ?? 0, estimate = own.estimate ?? said.estimate_minutes ?? 0
+  const reminders = (own.reminders ?? (due.length > 10 ? ['m:0'] : [])).filter((r) => r.startsWith('at:') || (r.startsWith('m:') ? due.length > 10 : !!due))
+  const named = said.within ? containers(ix).find(({ o }) => o.title.toLowerCase().startsWith(said.within!)) : undefined
   const close = () => { spot.at = null; setQ({ add: null }) }
   const save = async () => {
     setBusy(true)
@@ -125,7 +135,11 @@ export function AddDialog() {
     const place = { parent_id: parent || null, color, ...(at && parent === (here ?? '') ? at : {}) }
     let name = title.trim()
     const body: any = { type, place }
-    if (type === 'task') { const { title: tt, within: _w, ...task } = capture(name, s.today); name = tt || name; body.task = task }
+    if (type === 'task') {
+      name = said.title || name
+      if (named) place.parent_id = named.o.id
+      body.task = { due_on: due.slice(0, 10), due_time: due.slice(11), repeat, reminders, priority, estimate_minutes: estimate, ...(due.slice(0, 10) === s.today ? { focus_on: s.today } : {}) }
+    }
     if (type === 'habit') body.habit = { schedule: writeWhen(w), notify: remind, attrs: a, steps: steps.filter((x) => x.title.trim()) }
     if (type === 'goal') body.goal = { metric: g.metric, scope_id: g.scope || null, target: g.metric === 'minutes' ? g.target * 60 : g.target, repeats: g.metric !== 'percent' && g.period !== 'once', period_kind: g.period === 'once' || g.metric === 'percent' ? '' : g.period, end: g.end }
     if (type === 'tracker') body.tracker = { unit: t.unit, target: t.target === '' ? null : +t.target, direction: t.direction }
@@ -141,8 +155,15 @@ export function AddDialog() {
   return (
     <Dialog typing title="Add" close={close}>
       <form onSubmit={(e) => { e.preventDefault(); if (title.trim() && !busy) void save() }}>
-        <div className="chips kinds" role="radiogroup" aria-label="What to add">{kinds.map((k) => <button key={k} type="button" role="radio" aria-checked={k === type} className="chip" onClick={() => setType(k)}>{typeName[k]}</button>)}</div>
+        <div className="chips kinds" role="radiogroup" aria-label="What to add">{kinds.map((k) => <button key={k} type="button" role="radio" aria-checked={k === type} className="chip" onClick={() => setType(k)}>{typeName[k]}</button>)}<button type="button" className="chip" data-tip="Something at a set time, in the calendar" onClick={() => { spot.at = null; setQ({ add: null, ev: 'new' }) }}>Event</button></div>
         <Field label="Name"><input autoFocus required value={title} onChange={(e) => setTitle(e.target.value)} placeholder={{ task: 'Call the bank tomorrow 2pm !2', habit: 'Night stretch', goal: '10 stretches a week', note: 'Trip ideas', tracker: 'Weight', area: 'Health', project: 'Move house' }[type as 'task']} /></Field>
+        {type === 'task' && <>
+          {said.title && said.title !== title.trim() && <p className="understood">Saved as <b>{said.title}</b>{named ? `, in ${named.label}` : ''}. The rest filled in the boxes below.</p>}
+          <div className="two"><Field label="Due"><Moment kind="both" clear label="Due" placeholder="No date. Try fri 2pm" value={due} set={(v) => setOwn({ ...own, due: v })} /></Field>
+            <Field label="Repeats"><RepeatPick rule={repeat} due={due.slice(0, 10) || s.today} set={(r) => setOwn({ ...own, repeat: r, ...(r && !due ? { due: s.today } : {}) })} /></Field></div>
+          <Group label="Reminders"><Reminders rules={reminders} date={due.slice(0, 10)} time={due.slice(11)} set={(r) => setOwn({ ...own, reminders: r })} /></Group>
+          <div className="two"><Field label="Priority"><PrioritySelect value={priority} set={(p) => setOwn({ ...own, priority: p })} /></Field>
+            <Field label="Estimate, in minutes"><input type="number" min={0} step={5} value={estimate || ''} placeholder="None" onChange={(e) => setOwn({ ...own, estimate: Math.max(0, +e.target.value || 0) })} /></Field></div></>}
         {type === 'habit' && <><WhenPicker w={w} set={setW} /><Toggle label="Remind me" on={remind} set={setRemind} />
           <details><summary>Steps</summary><StepsEditor steps={steps} set={setSteps} units={s.settings.units} /></details><details><summary>Making it stick</summary><HabitExtras a={a} set={setA} /></details></>}
         {type === 'goal' && <>
@@ -150,7 +171,7 @@ export function AddDialog() {
           {g.metric !== 'percent' && <Field label="Of"><ScopeSelect metric={g.metric} value={g.scope} set={(scope) => setG({ ...g, scope })} /></Field>}
           <div className="two">{g.metric !== 'percent' && <Field label={g.metric === 'minutes' ? 'Hours' : 'How many'}><input type="number" min={1} value={g.target} onChange={(e) => setG({ ...g, target: +e.target.value || 1 })} /></Field>}
             {g.metric !== 'percent' && <Field label="Every"><select value={g.period} onChange={(e) => setG({ ...g, period: e.target.value })}><option value="day">Day</option><option value="week">Week</option><option value="month">Month</option><option value="once">Once, by a date</option></select></Field>}
-            {(g.period === 'once' || g.metric === 'percent') && <Field label="By"><input type="date" min={s.today} value={g.end} onChange={(e) => setG({ ...g, end: e.target.value })} /></Field>}</div></>}
+            {(g.period === 'once' || g.metric === 'percent') && <Field label="By"><Moment kind="date" label="By" min={s.today} value={g.end} set={(end) => setG({ ...g, end })} /></Field>}</div></>}
         {type === 'tracker' && <div className="three"><Field label="Unit"><input value={t.unit} placeholder="kg" onChange={(e) => setT({ ...t, unit: e.target.value })} /></Field><Field label="Target"><input type="number" step="any" value={t.target} onChange={(e) => setT({ ...t, target: e.target.value })} /></Field><Field label="Better is"><select value={t.direction} onChange={(e) => setT({ ...t, direction: e.target.value })}><option value="up">Higher</option><option value="down">Lower</option></select></Field></div>}
         {(type === 'area' || type === 'project') && <Swatches value={color} set={setColor} />}
         <Field label="In"><select value={parent} onChange={(e) => setParent(e.target.value)}><option value="">{type === 'task' ? 'Inbox' : 'Top of the map'}</option>{spots.map(({ o, label }) => <option key={o.id} value={o.id}>{label}</option>)}</select></Field>

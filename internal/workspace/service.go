@@ -337,14 +337,16 @@ func (s *Service) replan(ctx context.Context, ids []string) error {
 
 // TaskInput creates or changes a task; nil fields are left alone.
 type TaskInput struct {
-	Title           *string `json:"title"`
-	Status          *string `json:"status"`
-	Priority        *int    `json:"priority"`
-	EstimateMinutes *int    `json:"estimate_minutes"`
-	DueOn           *string `json:"due_on"`
-	DueTime         *string `json:"due_time"`
-	FocusOn         *string `json:"focus_on"`
-	Notes           *string `json:"notes"`
+	Title           *string   `json:"title"`
+	Status          *string   `json:"status"`
+	Priority        *int      `json:"priority"`
+	EstimateMinutes *int      `json:"estimate_minutes"`
+	DueOn           *string   `json:"due_on"`
+	DueTime         *string   `json:"due_time"`
+	FocusOn         *string   `json:"focus_on"`
+	Notes           *string   `json:"notes"`
+	Repeat          *string   `json:"repeat"`    // a repeat rule; empty stops it
+	Reminders       *[]string `json:"reminders"` // see domain.CheckReminders
 }
 
 // TaskStatuses in board order.
@@ -395,6 +397,87 @@ func (in TaskInput) fields() (store.Fields, error) {
 	if in.Notes != nil {
 		f["notes"] = *in.Notes
 	}
+	if in.Reminders != nil {
+		rules, err := domain.CheckReminders(*in.Reminders)
+		if err != nil {
+			return nil, err
+		}
+		f["reminders"] = jsonText(rules)
+	}
+	return f, nil
+}
+
+func jsonText(v []string) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// timing settles what a change to a task's date means for its repeat and its
+// reminders. cur is the task as it stands; the zero Task for a new one.
+func (s *Service) timing(ctx context.Context, cur store.Task, in TaskInput, f store.Fields) error {
+	after := func(name string, was *string) string {
+		if v, ok := f[name]; ok {
+			str, _ := v.(string)
+			return str
+		}
+		if was == nil {
+			return ""
+		}
+		return *was
+	}
+	today, _ := s.Today(ctx)
+	due := after("due_on", cur.DueOn)
+	if in.Repeat != nil {
+		rule, err := domain.CleanRepeat(*in.Repeat, due, today)
+		if err != nil {
+			return err
+		}
+		if f["repeat"] = rule; rule != "" && due == "" {
+			due, _ = domain.NextRepeat(rule, today, today)
+			f["due_on"] = due
+		}
+	} else if cur.Repeat != "" && due == "" {
+		f["repeat"] = "" // nothing left to count from
+	}
+	if due != "" && after("due_time", cur.DueTime) != "" && cur.DueTime == nil && in.Reminders == nil && len(cur.Reminders) == 0 {
+		// A time with no reminder of its own is still a time to be told about.
+		f["reminders"] = jsonText([]string{"m:0"})
+	}
+	if cur.DueTime != nil && after("due_time", cur.DueTime) == "" && in.Reminders == nil {
+		f["reminders"] = jsonText(domain.WithoutTime(cur.Reminders))
+	}
+	return nil
+}
+
+// next is the fields of the task that follows a finished repeating one.
+func (s *Service) next(ctx context.Context, t store.Task) (store.Fields, error) {
+	if t.DueOn == nil {
+		return nil, nil
+	}
+	set, err := s.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	today, _ := s.Today(ctx)
+	from := addDays(*t.DueOn, 1)
+	if from < today {
+		// Late. A weekly one is owed again this week; a daily one, tomorrow.
+		if from = today; domain.Appears(t.Repeat, *t.DueOn, set.WeekStart) == *t.DueOn {
+			from = addDays(today, 1)
+		}
+	}
+	due, ok := domain.NextRepeat(t.Repeat, *t.DueOn, from)
+	if !ok {
+		return nil, nil
+	}
+	rules := slices.DeleteFunc(slices.Clone(t.Reminders), func(r string) bool { return strings.HasPrefix(r, "at:") })
+	f := store.Fields{"repeat": t.Repeat, "due_on": due, "appears_on": domain.Appears(t.Repeat, due, set.WeekStart), "priority": t.Priority, "notes": t.Notes, "reminders": jsonText(rules)}
+	if t.DueTime != nil {
+		f["due_time"] = *t.DueTime
+	}
+	if t.EstimateMinutes != nil {
+		f["estimate_minutes"] = *t.EstimateMinutes
+	}
 	return f, nil
 }
 
@@ -412,10 +495,18 @@ func (s *Service) CreateTask(ctx context.Context, in TaskInput, p Placement) (st
 	if err != nil {
 		return store.Task{}, err
 	}
+	if err := s.timing(ctx, store.Task{}, in, f); err != nil {
+		return store.Task{}, err
+	}
 	if f["status"] == "done" {
 		f["completed_at"] = domain.FormatTime(s.Now())
 	}
-	return s.st.CreateTask(ctx, p.object(title), f)
+	o := p.object(title)
+	if f["repeat"] != nil && f["repeat"] != "" {
+		o.ID = domain.NewID()
+		f["series_id"] = o.ID
+	}
+	return s.st.CreateTask(ctx, o, f)
 }
 
 // CaptureTask adds a task from a line typed the way a person would say it:
@@ -433,6 +524,7 @@ func (s *Service) CaptureTask(ctx context.Context, line, notes string) (store.Ta
 	set(&in.DueOn, c.DueOn)
 	set(&in.DueTime, c.DueTime)
 	set(&in.FocusOn, c.FocusOn)
+	set(&in.Repeat, c.Repeat)
 	if c.Priority > 0 {
 		in.Priority = &c.Priority
 	}
@@ -462,9 +554,19 @@ func (s *Service) CaptureTask(ctx context.Context, line, notes string) (store.Ta
 
 // UpdateTask changes a task.
 func (s *Service) UpdateTask(ctx context.Context, id string, in TaskInput) (store.Task, error) {
+	cur, err := s.st.GetTask(ctx, id)
+	if err != nil {
+		return store.Task{}, err
+	}
 	f, err := in.fields()
 	if err != nil {
 		return store.Task{}, err
+	}
+	if err := s.timing(ctx, cur, in, f); err != nil {
+		return store.Task{}, err
+	}
+	if f["repeat"] != nil && f["repeat"] != "" && cur.SeriesID == nil {
+		f["series_id"] = id
 	}
 	if in.Title != nil {
 		title, err := cleanTitle(*in.Title)
@@ -475,7 +577,17 @@ func (s *Service) UpdateTask(ctx context.Context, id string, in TaskInput) (stor
 			return store.Task{}, err
 		}
 	}
-	return s.st.PatchTask(ctx, id, f)
+	and := store.Follow{}
+	if in.Status != nil && cur.Repeat != "" {
+		closed := *in.Status == "done" || *in.Status == "dropped"
+		if closed && cur.Open() {
+			if and.Next, err = s.next(ctx, cur); err != nil {
+				return store.Task{}, err
+			}
+		}
+		and.Reopen = !closed && !cur.Open()
+	}
+	return s.st.PatchTask(ctx, id, f, and)
 }
 
 // --- notes and trackers ---

@@ -26,6 +26,18 @@
     ["Meet Sunil", {"title": "Meet Sunil"}],
     ["Look at 5 flats", {"title": "Look at 5 flats"}],
     ["Ask Jan 40 questions", {"title": "Ask Jan 40 questions"}],
-    ["File taxes 2027-04-30", {"title": "File taxes", "due_on": "2027-04-30"}]
+    ["File taxes 2027-04-30", {"title": "File taxes", "due_on": "2027-04-30"}],
+    ["Complete timesheets every friday", {"title": "Complete timesheets", "due_on": "2027-01-01", "repeat": "FREQ=WEEKLY;BYDAY=FR"}],
+    ["Take out bins every tuesday 8pm", {"title": "Take out bins", "due_on": "2026-12-29", "due_time": "20:00", "repeat": "FREQ=WEEKLY;BYDAY=TU"}],
+    ["Water plants every mon, wed and sat", {"title": "Water plants", "due_on": "2026-12-30", "repeat": "FREQ=WEEKLY;BYDAY=MO,WE,SA"}],
+    ["Stand-up notes every weekday at 9", {"title": "Stand-up notes", "due_on": "2026-12-29", "due_time": "09:00", "repeat": "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"}],
+    ["Vitamins every day at 9", {"title": "Vitamins", "due_on": "2026-12-30", "due_time": "09:00", "repeat": "FREQ=DAILY"}],
+    ["Descale kettle every 3 months", {"title": "Descale kettle", "due_on": "2026-12-29", "repeat": "FREQ=MONTHLY;INTERVAL=3"}],
+    ["Recycling every other thursday", {"title": "Recycling", "due_on": "2026-12-31", "repeat": "FREQ=WEEKLY;INTERVAL=2;BYDAY=TH"}],
+    ["Pay rent every month on the 1st", {"title": "Pay rent", "due_on": "2027-01-01", "repeat": "FREQ=MONTHLY;BYMONTHDAY=1"}],
+    ["Review budget every week on sunday", {"title": "Review budget", "due_on": "2027-01-03", "repeat": "FREQ=WEEKLY"}],
+    ["Renew domain every year jan 5", {"title": "Renew domain", "due_on": "2027-01-05", "repeat": "FREQ=YEARLY"}],
+    ["Write weekly report", {"title": "Write weekly report"}],
+    ["Check every tap", {"title": "Check every tap"}]
   ]
 }

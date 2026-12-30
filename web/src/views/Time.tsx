@@ -5,7 +5,8 @@ import { entryName, isOpen, stopTimer, TypeIcon } from '../parts'
 import { setQ, useLoc } from '../router'
 import { act, useQuery, useRange, useS } from '../store'
 import type { Category, Review, State, TimeEntry } from '../types'
-import { Button, Dialog, Edit, Empty, Field, Icon, Segments, useNow } from '../ui'
+import { Button, Dialog, Empty, Field, Icon, Segments, useNow } from '../ui'
+import { Moment } from '../when'
 
 const bounds = (date: string, s: State) => {
   const h = String(s.settings.day_start_hour).padStart(2, '0')
@@ -175,8 +176,8 @@ function TimeForm({ cur, a, b, close }: { cur: TimeEntry | null; a: string | nul
       <form onSubmit={(e) => { e.preventDefault(); void save() }}>
         <WhatPicker object={f.object} category={f.category} set={(object, category) => setF({ ...f, object, category })} />
         <Field label="Note"><input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></Field>
-        <div className="two"><Field label="From"><input type="datetime-local" required value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} /></Field>
-          <Field label="To"><input type="datetime-local" required={!cur || !!cur.ended_at} value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })} /></Field></div>
+        <div className="two"><Field label="From"><Moment kind="both" timed required label="From" max={now.slice(0, 10)} value={f.start} set={(start) => setF({ ...f, start })} /></Field>
+          <Field label="To"><Moment kind="both" timed required={!cur || !!cur.ended_at} label="To" max={now.slice(0, 10)} placeholder="Still going" value={f.end} set={(end) => setF({ ...f, end })} /></Field></div>
         <footer>{cur && <Button tip="Delete this block of time" kind="danger" onClick={async () => { if (await act('DELETE', `/time/${cur.id}`, undefined, { done: 'Deleted' })) close() }}><Trash2 size={15} />Delete</Button>}<span className="grow">{m > 0 ? dur(m) : ''}</span><Button tip="Save this block (Enter)" kind="main" type="submit">Save</Button></footer>
       </form>
     </Dialog>
@@ -195,7 +196,7 @@ export function TimerDialog() {
       <form onSubmit={async (e) => { e.preventDefault(); const back = mode === 'now' ? {} : { started_at: wall(Date.now() - +mode * 6e4, s.tz) }; if (await (t ? act('PATCH', `/time/${t.id}`, body) : act('POST', '/timer', { ...body, ...back }))) close() }}>
         <WhatPicker object={f.object} category={f.category} set={(object, category) => setF({ ...f, object, category })} />
         <Field label="Note"><input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></Field>
-        {t ? <Field label="Started"><Edit type="datetime-local" value={wall(t.started_at, s.tz)} save={(v) => act('PATCH', `/time/${t.id}`, { started_at: v })} /></Field>
+        {t ? <Field label="Started"><Moment kind="both" timed label="Started" max={s.today} value={wall(t.started_at, s.tz)} set={(v) => act('PATCH', `/time/${t.id}`, { started_at: v })} /></Field>
           : <Segments label="Started" value={mode} set={setMode} options={[['now', 'Now'], ['15', '15 min ago'], ['30', '30 min ago'], ['60', '1 hour ago']]} />}
         <footer>{t && <Button tip="Stop the timer and log the time" onClick={async () => { await stopTimer(); close() }}>Stop</Button>}<span className="grow" /><Button tip={t ? 'Save these changes' : 'Start timing now'} kind="main" type="submit">{t ? 'Save' : 'Start'}</Button></footer>
       </form>

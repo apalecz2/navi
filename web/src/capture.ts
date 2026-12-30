@@ -1,8 +1,11 @@
 import { addDays, dow, hhmm, mins } from './lib'
+import { DAYS, firstRepeat } from './repeat'
 
-export type Captured = { title: string; due_on?: string; due_time?: string; focus_on?: string; priority?: number; estimate_minutes?: number; within?: string }
+export type Captured = { title: string; due_on?: string; due_time?: string; focus_on?: string; priority?: number; estimate_minutes?: number; within?: string; repeat?: string }
 
 const days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
+const dayWord = '(?:mon|tue|wed|thu|fri|sat|sun)(?:day|sday|nesday|rsday|urday)?'
+const every = new RegExp(` every (other |\\d{1,2} )?(?:(day|weekday|week|month|year)s?|(${dayWord}(?:(?:, and |, | and )${dayWord})*))(?: on the (\\d{1,2})(?:st|nd|rd|th)?)?(?= )`, 'i')
 const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 const month = '(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|tember|ember|ober)?'
 const monthDay = new RegExp(` (?:by |on |due )?${month} (\\d{1,2})(?:st|nd|rd|th)?(?= )`, 'i')
@@ -23,6 +26,14 @@ export function capture(text: string, today: string, now?: string): Captured {
   take(/^ (?:please )?remind me (?:to |about )?/i, () => {})
   take(/ !([123])(?= )/, (m) => { out.priority = +m[1] })
   take(/ #([\p{L}\d_-]+)(?= )/u, (m) => { out.within = m[1].toLowerCase().replace(/_/g, ' ') })
+  take(every, (m) => {
+    const unit = (m[2] ?? '').toLowerCase(), nth = +(m[4] ?? 0)
+    if (m[4] && (unit !== 'month' || nth < 1 || nth > 31)) return false
+    const n = m[1] ? +m[1] || 2 : 1
+    const by = unit === 'weekday' ? DAYS.slice(0, 5) : unit ? [] : DAYS.filter((d) => m[3].match(new RegExp(`\\b${d}`, 'i')))
+    const freq = unit === 'day' ? 'DAILY' : unit === 'month' ? 'MONTHLY' : unit === 'year' ? 'YEARLY' : 'WEEKLY'
+    out.repeat = `FREQ=${freq}` + (n > 1 ? `;INTERVAL=${n}` : '') + (by.length ? `;BYDAY=${by.join(',')}` : '') + (nth ? `;BYMONTHDAY=${nth}` : '')
+  })
   if (now) take(/ in (\d{1,3}) ?(minutes|minute|mins|min|m|hours|hour|hrs|hr|h)(?= )/i, (m) => {
     const n = +m[1] * (m[2][0].toLowerCase() === 'h' ? 60 : 1) + mins(now)
     out.due_on = addDays(today, Math.floor(n / 1440))
@@ -68,6 +79,10 @@ export function capture(text: string, today: string, now?: string): Captured {
     if (h < 1 || h > 23) return false
     out.due_time = hhmm((h < 7 ? h + 12 : h) * 60)
   })
+  if (out.repeat && !out.due_on) {
+    const late = out.repeat.startsWith('FREQ=DAILY') && out.due_time && now && out.due_time <= now
+    out.due_on = firstRepeat(out.repeat, late ? addDays(today, 1) : today)
+  }
   if (out.due_time && !out.due_on) out.due_on = out.focus_on = today
   out.title = t.trim()
   return out

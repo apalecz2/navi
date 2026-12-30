@@ -16,36 +16,36 @@ import (
 // EventInput creates or changes a calendar event. Times are local wall time;
 // for an all-day event only the dates are read, and the end is the last day.
 type EventInput struct {
-	Title         *string `json:"title"`
-	CalendarID    *string `json:"calendar_id"`
-	Start         *string `json:"start"`
-	End           *string `json:"end"`
-	AllDay        *bool   `json:"all_day"`
-	RRule         *string `json:"rrule"`
-	Location      *string `json:"location"`
-	Notes         *string `json:"notes"`
-	RemindMinutes *int    `json:"remind_minutes"` // negative clears it
-	TaskID        *string `json:"task_id"`
+	Title      *string   `json:"title"`
+	CalendarID *string   `json:"calendar_id"`
+	Start      *string   `json:"start"`
+	End        *string   `json:"end"`
+	AllDay     *bool     `json:"all_day"`
+	RRule      *string   `json:"rrule"`
+	Location   *string   `json:"location"`
+	Notes      *string   `json:"notes"`
+	Reminders  *[]string `json:"reminders"`
+	TaskID     *string   `json:"task_id"`
 }
 
 // Instance is one appearance of an event. Date and EndDate (inclusive) are set
 // for all-day events, whose instants mean nothing outside their own zone.
 type Instance struct {
-	EventID       string  `json:"event_id"`
-	CalendarID    string  `json:"calendar_id"`
-	Title         string  `json:"title"`
-	StartsAt      string  `json:"starts_at"`
-	EndsAt        string  `json:"ends_at"`
-	AllDay        bool    `json:"all_day"`
-	Date          string  `json:"date,omitempty"`
-	EndDate       string  `json:"end_date,omitempty"`
-	Location      string  `json:"location"`
-	Notes         string  `json:"notes"`
-	Repeats       bool    `json:"repeats"`
-	OriginalStart string  `json:"original_start"`
-	ReadOnly      bool    `json:"read_only"`
-	TaskID        *string `json:"task_id"`
-	RemindMinutes *int    `json:"remind_minutes"`
+	EventID       string   `json:"event_id"`
+	CalendarID    string   `json:"calendar_id"`
+	Title         string   `json:"title"`
+	StartsAt      string   `json:"starts_at"`
+	EndsAt        string   `json:"ends_at"`
+	AllDay        bool     `json:"all_day"`
+	Date          string   `json:"date,omitempty"`
+	EndDate       string   `json:"end_date,omitempty"`
+	Location      string   `json:"location"`
+	Notes         string   `json:"notes"`
+	Repeats       bool     `json:"repeats"`
+	OriginalStart string   `json:"original_start"`
+	ReadOnly      bool     `json:"read_only"`
+	TaskID        *string  `json:"task_id"`
+	Reminders     []string `json:"reminders"`
 }
 
 // Expand returns the appearances of events in [from, to), in order.
@@ -70,7 +70,7 @@ func Expand(events []store.Event, from, to time.Time) []Instance {
 			}
 			in := Instance{EventID: e.ID, CalendarID: e.CalendarID, Title: title, StartsAt: domain.FormatTime(a), EndsAt: domain.FormatTime(b),
 				AllDay: e.AllDay, Location: location, Notes: notes, Repeats: e.RRule != "", OriginalStart: domain.FormatTime(orig),
-				ReadOnly: e.ReadOnly, TaskID: e.TaskID, RemindMinutes: e.RemindMinutes}
+				ReadOnly: e.ReadOnly, TaskID: e.TaskID, Reminders: e.Reminders}
 			if e.AllDay {
 				in.Date = a.In(loc).Format(domain.DateLayout)
 				in.EndDate = b.In(loc).Add(-time.Second).Format(domain.DateLayout)
@@ -212,9 +212,9 @@ func (s *Service) applyEvent(ctx context.Context, e *store.Event, in EventInput)
 	if in.Notes != nil {
 		e.Notes = *in.Notes
 	}
-	if in.RemindMinutes != nil {
-		if e.RemindMinutes = in.RemindMinutes; *in.RemindMinutes < 0 {
-			e.RemindMinutes = nil
+	if in.Reminders != nil {
+		if e.Reminders, err = domain.CheckReminders(*in.Reminders); err != nil {
+			return err
 		}
 	}
 	if in.TaskID != nil {

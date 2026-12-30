@@ -654,3 +654,64 @@ func DescribeSchedule(s schedule.Schedule) string {
 	}
 	return map[string]string{"WEEKLY": "Weekly", "MONTHLY": "Monthly", "YEARLY": "Yearly"}[rule["FREQ"]] + at
 }
+
+// HabitToTask turns a habit into a repeating task with the same words, place and
+// days, and archives the habit. Its history stays where it was.
+func (s *Service) HabitToTask(ctx context.Context, id string) (store.Task, error) {
+	o, err := s.st.GetObject(ctx, id)
+	if err != nil {
+		return store.Task{}, err
+	}
+	item, err := s.st.GetItem(ctx, id)
+	if err != nil {
+		return store.Task{}, err
+	}
+	sched, err := schedule.Parse(item.Schedule)
+	if err != nil {
+		return store.Task{}, err
+	}
+	set, err := s.Settings(ctx)
+	if err != nil {
+		return store.Task{}, err
+	}
+	rule, at := "FREQ=DAILY", ""
+	last := []string{"SA", "SU"}[set.WeekStart] // the last day of the week
+	switch {
+	case sched.RRule != nil:
+		rule = *sched.RRule
+	case len(sched.DaysAllowed) == 1:
+		rule = "FREQ=WEEKLY;BYDAY=" + sched.DaysAllowed[0]
+	case sched.Period != nil && *sched.Period == schedule.PeriodWeek:
+		rule = "FREQ=WEEKLY;BYDAY=" + last
+	case sched.Period != nil && *sched.Period == schedule.PeriodMonth:
+		rule = "FREQ=MONTHLY;BYMONTHDAY=31"
+	}
+	if sched.Kind == schedule.KindFixed && sched.At != nil {
+		at = *sched.At
+	} else if len(sched.Window) == 2 {
+		at = sched.Window[0]
+	}
+	notes := ""
+	if item.Notes != nil {
+		notes = *item.Notes
+	}
+	steps, err := s.st.ListSteps(ctx)
+	if err != nil {
+		return store.Task{}, err
+	}
+	for _, x := range steps {
+		if x.ItemID == id {
+			notes += "\n- [ ] " + x.Title
+		}
+	}
+	notes = strings.TrimSpace(notes)
+	in := TaskInput{Title: &o.Title, Repeat: &rule, Notes: &notes, Reminders: &[]string{}}
+	if at != "" && item.NotifyPolicy != domain.NotifySilent {
+		in.Reminders = &[]string{"d:0:" + at}
+	}
+	t, err := s.CreateTask(ctx, in, Placement{ParentID: o.ParentID, X: &o.X, Y: &o.Y, Color: o.Color})
+	if err != nil {
+		return t, err
+	}
+	return t, s.Archive(ctx, id)
+}

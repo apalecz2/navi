@@ -298,6 +298,9 @@ func (a *API) Mount(mux *http.ServeMux) {
 	route("PATCH /habits/{id}", handle(a, func(ctx context.Context, r *http.Request, in workspace.HabitInput) (none, error) {
 		return none{}, a.ws.UpdateHabit(ctx, id(r), in)
 	}))
+	route("POST /habits/{id}/task", handle(a, func(ctx context.Context, r *http.Request, _ none) (store.Task, error) {
+		return a.ws.HabitToTask(ctx, id(r))
+	}))
 	type until struct {
 		Until *string `json:"until"`
 	}

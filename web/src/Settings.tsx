@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { clock, containers, index, paint, relDay, SWATCHES, wall } from './lib'
 import { act, call, toast, useQuery, useS } from './store'
 import type { Settings as Set_ } from './types'
+import { Moment } from './when'
 import { Button, Edit, Field, Icon, Segments, Toggle } from './ui'
 
 function Secret({ label, value }: { label: string; value: string }) {
@@ -15,7 +16,7 @@ export function SettingsPage() {
   const c = s.settings
   const save = (p: Partial<Set_>) => act('PATCH', '/settings', p)
   const { data: link } = useQuery<Record<string, string>>('/connect')
-  const time = (k: 'morning_at' | 'evening_at' | 'quiet_from' | 'quiet_to', label: string) => <Field label={label}><Edit type="time" value={c[k]} save={(v) => v && save({ [k]: v })} /></Field>
+  const time = (k: 'morning_at' | 'evening_at' | 'quiet_from' | 'quiet_to', label: string) => <Field label={label}><Moment kind="time" label={label} value={c[k]} set={(v) => save({ [k]: v })} /></Field>
   const base = link?.url || location.origin
   return (
     <div className="page settings">

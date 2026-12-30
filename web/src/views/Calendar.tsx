@@ -6,6 +6,7 @@ import { open, setQ, useLoc } from '../router'
 import { act, toast, useQuery, useRange, useS } from '../store'
 import type { Instance, State, Task } from '../types'
 import { Button, Dialog, Field, Icon, Segments, Toggle, useNow, usePhone } from '../ui'
+import { Group, Moment, Reminders, RepeatPick } from '../when'
 
 const HOUR = 48
 const SNAP = 15
@@ -217,7 +218,6 @@ export function CalendarCard({ scope }: { scope: string | null }) {
 
 // --- one event ---------------------------------------------------------------
 
-const repeats: [string, string][] = [['', 'Does not repeat'], ['FREQ=DAILY', 'Every day'], ['FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', 'Every weekday'], ['FREQ=WEEKLY', 'Every week'], ['FREQ=WEEKLY;INTERVAL=2', 'Every two weeks'], ['FREQ=MONTHLY', 'Every month'], ['FREQ=YEARLY', 'Every year']]
 
 export function EventDialog() {
   const s = useS()
@@ -240,17 +240,16 @@ function EventForm({ id, orig, data, close, at, to, task }: { id: string; orig: 
       const shift = orig && !ov && data.rrule ? Date.parse(orig) - Date.parse(data.starts_at) : 0
       const src = ov ?? data
       const a = wall(Date.parse(src.starts_at) + shift, s.tz), b = wall(Date.parse(src.ends_at) + shift, s.tz)
-      return { title: src.title, all: data.all_day, a: data.all_day ? a.slice(0, 10) : a, b: data.all_day ? addDays(b.slice(0, 10), -1) : b, rrule: data.rrule as string, location: src.location, notes: src.notes, remind: data.remind_minutes as number | null }
+      return { title: src.title, all: data.all_day, a: data.all_day ? a.slice(0, 10) : a, b: data.all_day ? addDays(b.slice(0, 10), -1) : b, rrule: data.rrule as string, location: src.location, notes: src.notes, reminders: (data.reminders ?? []) as string[] }
     }
     const civil = wall(Date.now(), s.tz).slice(0, 10)
     const day = at?.slice(0, 10) ?? linked?.due_on ?? civil
     const next = hhmm(Math.min(23, Math.floor(mins(wall(Date.now(), s.tz).slice(11)) / 60) + 1) * 60)
     const a = at?.includes('T') ? at : `${day}T${day === civil ? next : '09:00'}`
-    return { title: linked?.title ?? '', all: false, a, b: to ?? stamp(a.slice(0, 10), mins(a.slice(11)) + (linked?.estimate_minutes || 60)), rrule: '', location: '', notes: '', remind: 10 as number | null }
+    return { title: linked?.title ?? '', all: false, a, b: to ?? stamp(a.slice(0, 10), mins(a.slice(11)) + (linked?.estimate_minutes || 60)), rrule: '', location: '', notes: '', reminders: ['m:10'] }
   })
   const [scope, setScope] = useState<'one' | 'all'>('one')
   const ro = data?.read_only
-  const known = repeats.some(([r]) => r === f.rrule)
   const start = (a: string) => {
     const keep = f.all ? daysBetween(f.a, f.b) : toUTC(f.b, s.tz) - toUTC(f.a, s.tz)
     setF({ ...f, a, b: f.all ? addDays(a, keep) : wall(toUTC(a, s.tz) + Math.max(0, keep), s.tz) })
@@ -258,7 +257,7 @@ function EventForm({ id, orig, data, close, at, to, task }: { id: string; orig: 
   const save = async () => {
     const one = data?.rrule && orig && scope === 'one'
     const body: any = { title: f.title, location: f.location, notes: f.notes }
-    if (!one) Object.assign(body, { all_day: f.all, rrule: f.rrule, remind_minutes: f.remind ?? -1 })
+    if (!one) Object.assign(body, { all_day: f.all, rrule: f.rrule, reminders: f.reminders.filter((r) => !f.all || !r.startsWith('m:')) })
     if (data?.rrule && !one) {
       // Editing the series from a later repeat moves every repeat by the same
       // amount, not the series onto this day.
@@ -282,12 +281,12 @@ function EventForm({ id, orig, data, close, at, to, task }: { id: string; orig: 
         {ro && <p className="note">This is on a calendar Navi only reads. Change it where it was made.</p>}
         <fieldset disabled={ro}>
           <Field label="Title"><input value={f.title} required autoFocus={!data} onChange={(e) => setF({ ...f, title: e.target.value })} /></Field>
-          <div className="two"><Field label="Starts"><input type={f.all ? 'date' : 'datetime-local'} required value={f.a} onChange={(e) => e.target.value && start(e.target.value)} /></Field>
-            <Field label="Ends"><input type={f.all ? 'date' : 'datetime-local'} required min={f.a} value={f.b} onChange={(e) => setF({ ...f, b: e.target.value })} /></Field></div>
+          <div className="two"><Field label="Starts"><Moment kind={f.all ? 'date' : 'both'} timed required label="Starts" value={f.a} set={start} /></Field>
+            <Field label="Ends"><Moment kind={f.all ? 'date' : 'both'} timed required label="Ends" min={f.a} value={f.b} set={(b) => setF({ ...f, b })} /></Field></div>
           {!(data?.rrule && scope === 'one') && <>
             <Toggle label="All day" on={f.all} set={(all) => setF({ ...f, all, a: all ? f.a.slice(0, 10) : f.a.slice(0, 10) + 'T09:00', b: all ? f.b.slice(0, 10) : f.b.slice(0, 10) + 'T10:00' })} />
-            <div className="two"><Field label="Repeats"><select value={f.rrule} onChange={(e) => setF({ ...f, rrule: e.target.value })}>{!known && <option value={f.rrule}>Custom</option>}{repeats.map(([v, l]) => <option key={v} value={v}>{l}{v === 'FREQ=WEEKLY' ? ` on ${weekday(f.a.slice(0, 10))}` : ''}</option>)}</select></Field>
-              <Field label="Remind me"><select value={f.remind ?? ''} onChange={(e) => setF({ ...f, remind: e.target.value === '' ? null : +e.target.value })}><option value="">No</option>{[0, 5, 10, 30, 60, 1440].map((m) => <option key={m} value={m}>{m === 0 ? 'At the start' : `${m === 1440 ? '1 day' : dur(m)} before`}</option>)}</select></Field></div></>}
+            <Field label="Repeats"><RepeatPick rule={f.rrule} due={f.a.slice(0, 10)} set={(rrule) => setF({ ...f, rrule })} /></Field>
+            <Group label="Reminders"><Reminders rules={f.reminders.filter((r) => !f.all || !r.startsWith('m:'))} date={f.a.slice(0, 10)} time={f.all ? null : f.a.slice(11)} set={(reminders) => setF({ ...f, reminders })} /></Group></>}
           <Field label="Where"><input value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} /></Field>
           <Field label="Notes"><textarea rows={3} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
           {data?.rrule && orig && !ro && <Segments label="Apply to" value={scope} set={setScope} options={[['one', 'This one'], ['all', 'Every repeat']]} />}

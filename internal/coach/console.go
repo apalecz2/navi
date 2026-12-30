@@ -266,8 +266,10 @@ func (c *Coach) taskButton(ctx context.Context, id, what string) (transport.Repl
 		in.Status, toast = &s, "Done"
 	case "1h":
 		at := c.ws.Now().In(loc).Add(time.Hour)
-		on, hm := at.Format(domain.DateLayout), at.Format("15:04")
-		in.DueOn, in.DueTime, toast = &on, &hm, "Again at "+at.Format(spoken)
+		// The task is due when it was; only the reminder moves.
+		rules := slices.DeleteFunc(slices.Clone(t.Reminders), func(r string) bool { return strings.HasPrefix(r, "at:") })
+		rules = append(rules, "at:"+at.Format("2006-01-02T15:04"))
+		in.Reminders, toast = &rules, "Again at "+at.Format(spoken)
 	case "today":
 		in.FocusOn, toast = &today, "On today's list"
 	case "tmrw":
@@ -296,7 +298,7 @@ func (c *Coach) taskButton(ctx context.Context, id, what string) (transport.Repl
 	return transport.Reply{Toast: toast, Body: t.Title + "\n\n" + toast + "."}, nil
 }
 
-const help = `Send anything and it lands in your Inbox as a task. Say when and I will remind you: call the bank tomorrow 2pm
+const help = `Send anything and it lands in your Inbox as a task. Say when and I will remind you: call the bank tomorrow 2pm, or timesheets every friday
 
 /today  tick off the day
 /plan  what today holds
@@ -451,24 +453,15 @@ func (c *Coach) text(ctx context.Context, text string) (transport.Outbound, erro
 // when says what a task's date means: "Due tomorrow." or "I will remind you
 // tomorrow at 2:00pm."
 func (c *Coach) when(ctx context.Context, t store.Task) string {
-	loc := c.ws.Zone(ctx)
-	now := c.ws.Now().In(loc)
-	today, _ := time.ParseInLocation(domain.DateLayout, now.Format(domain.DateLayout), loc)
-	on, err := time.ParseInLocation(domain.DateLayout, *t.DueOn, loc)
-	if err != nil {
-		return ""
+	day := dayWord(*t.DueOn, c.ws.Now().In(c.ws.Zone(ctx)).Format(domain.DateLayout))
+	out := "Due " + day
+	if t.DueTime != nil {
+		out = "I will remind you " + day + " at " + domain.Spoken(*t.DueTime)
 	}
-	day := on.Format("Mon, Jan 2")
-	switch int(on.Sub(today).Round(24*time.Hour).Hours() / 24) {
-	case 0:
-		day = "today"
-	case 1:
-		day = "tomorrow"
+	if t.Repeat != "" {
+		out += ", then " + domain.DescribeRepeat(t.Repeat)
 	}
-	if t.DueTime == nil {
-		return "Due " + day + "."
-	}
-	return "I will remind you " + day + " at " + domain.Spoken(*t.DueTime) + "."
+	return out + "."
 }
 
 func (c *Coach) startTimer(ctx context.Context, what string) (transport.Outbound, error) {

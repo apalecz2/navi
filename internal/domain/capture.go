@@ -18,7 +18,10 @@ type Captured struct {
 	Priority        int    `json:"priority,omitempty"`
 	EstimateMinutes int    `json:"estimate_minutes,omitempty"`
 	Within          string `json:"within,omitempty"`
+	Repeat          string `json:"repeat,omitempty"`
 }
+
+const dayWords = `(?:mon|tue|wed|thu|fri|sat|sun)(?:day|sday|nesday|rsday|urday)?`
 
 const monthWords = `(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|tember|ember|ober)?`
 
@@ -26,6 +29,8 @@ var (
 	capRemind   = regexp.MustCompile(`(?i)^ (?:please )?remind me (?:to |about )?`)
 	capPriority = regexp.MustCompile(` !([123]) `)
 	capWithin   = regexp.MustCompile(` #([\p{L}\d_-]+) `)
+	capEvery    = regexp.MustCompile(`(?i) every (other |\d{1,2} )?(?:(day|weekday|week|month|year)s?|(` + dayWords + `(?:(?:, and |, | and )` + dayWords + `)*))(?: on the (\d{1,2})(?:st|nd|rd|th)?)? `)
+	capDays     = regexp.MustCompile(`(?i)(mon|tue|wed|thu|fri|sat|sun)`)
 	capIn       = regexp.MustCompile(`(?i) in (\d{1,3}) ?(minutes|minute|mins|min|m|hours|hour|hrs|hr|h) `)
 	capLength   = regexp.MustCompile(`(?i) (\d+(?:\.\d)?)(h|hr|m|min) `)
 	capToday    = regexp.MustCompile(`(?i) (?:by |on |due )?(today|tonight|tomorrow|tmr) `)
@@ -64,6 +69,50 @@ func Capture(text, today, now string) Captured {
 	take(capPriority, func(m []string) bool { out.Priority = num(m[1]); return true })
 	take(capWithin, func(m []string) bool {
 		out.Within = strings.ReplaceAll(strings.ToLower(m[1]), "_", " ")
+		return true
+	})
+	first := "" // where a repeat starts when no date is given
+	take(capEvery, func(m []string) bool {
+		every := ""
+		if n := num(strings.TrimSpace(m[1])); n > 1 {
+			every = ";INTERVAL=" + strconv.Itoa(n)
+		} else if m[1] != "" && n == 0 {
+			every = ";INTERVAL=2"
+		}
+		first = today
+		unit := strings.ToLower(m[2])
+		if m[4] != "" && (unit != "month" || num(m[4]) < 1 || num(m[4]) > 31) {
+			return false
+		}
+		switch unit {
+		case "day":
+			out.Repeat = "FREQ=DAILY" + every
+		case "week":
+			out.Repeat = "FREQ=WEEKLY" + every
+		case "year":
+			out.Repeat = "FREQ=YEARLY" + every
+		case "month":
+			out.Repeat = "FREQ=MONTHLY" + every
+			if m[4] != "" {
+				out.Repeat += ";BYMONTHDAY=" + strconv.Itoa(num(m[4]))
+			}
+		default:
+			list := "MO,TU,WE,TH,FR"
+			if unit == "" {
+				said := map[string]bool{}
+				for _, d := range capDays.FindAllString(m[3], -1) {
+					said[strings.ToUpper(d[:2])] = true
+				}
+				days := []string{}
+				for _, d := range []string{"MO", "TU", "WE", "TH", "FR", "SA", "SU"} {
+					if said[d] {
+						days = append(days, d)
+					}
+				}
+				list = strings.Join(days, ",")
+			}
+			out.Repeat = "FREQ=WEEKLY" + every + ";BYDAY=" + list
+		}
 		return true
 	})
 	if clock, err := time.Parse("15:04", now); err == nil {
@@ -181,6 +230,14 @@ func Capture(text, today, now string) Captured {
 			out.DueTime = at(h * 60)
 			return true
 		})
+	}
+	if out.Repeat != "" && out.DueOn == "" {
+		if strings.HasPrefix(out.Repeat, "FREQ=DAILY") && out.DueTime != "" && out.DueTime <= now {
+			first = add(1)
+		}
+		if out.DueOn = first; strings.Contains(out.Repeat, ";BY") {
+			out.DueOn, _ = NextRepeat(out.Repeat, first, first)
+		}
 	}
 	if out.DueTime != "" && out.DueOn == "" {
 		out.DueOn, out.FocusOn = today, today

@@ -1,6 +1,7 @@
 import { ArrowDownRight, CalendarDays, CircleDot, Flag, FileText, Folder, Hash, Layers, LayoutGrid, MoreHorizontal, Play, Repeat, Shapes, Square, SquareCheck, Target, Timer, Type } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { capture } from './capture'
+import { sayRepeat } from './repeat'
 import { wall, clock, colorOf, containers, dur, entryMinutes, index, isContainer, nowIn, pathOf, plural, relDay, relDayIn } from './lib'
 import { go, open, setQ } from './router'
 import { act, setDay, setTask, taskStatus, useRange, useS, useStore } from './store'
@@ -66,6 +67,7 @@ export function HabitRow({ h, date, days, logs, compact, dense }: { h: Habit; da
         { text: 'Did not do it', run: () => mark('missed'), on: status === 'missed' },
         status !== 'open' && { text: 'Clear', run: () => mark('open') },
         { text: 'Start a timer on it', run: () => startTimer({ object_id: h.id }), icon: <Timer size={15} /> },
+        { text: 'Make it a repeating task', run: () => toTask(h), icon: <SquareCheck size={15} /> },
       ]}><MoreHorizontal size={16} /></Menu>}
       {show && !strength && (
         <div className="steps">
@@ -84,8 +86,15 @@ export function stepDone(x: Step, rows: HabitDay[], logs?: StepLog[]) {
   return n >= Math.max(1, x.kind === 'check' ? 1 : x.sets)
 }
 
+/** For something that is really a chore: no streak, and it waits until it is done. */
+export async function toTask(h: Habit) {
+  const t = await act<Task>('POST', `/habits/${h.id}/task`, {}, { done: `${h.title} is now a repeating task`, undo: true })
+  if (t) open(t.id)
+}
+
 // --- tasks -------------------------------------------------------------------
 
+const cap = (t: string) => t[0].toUpperCase() + t.slice(1)
 export function TaskRow({ t, where, extra }: { t: Task; where?: boolean; extra?: ReactNode }) {
   const s = useS()
   const { queue } = useStore()
@@ -94,7 +103,7 @@ export function TaskRow({ t, where, extra }: { t: Task; where?: boolean; extra?:
   const done = status === 'done'
   const late = !done && t.due_on && t.due_on < s.today
   const parent = where && t.parent_id ? ix.by.get(t.parent_id) : null
-  const bits = [parent?.title, t.due_on && `${late ? 'Was due' : 'Due'} ${relDayIn(t.due_on, s.today)}${t.due_time ? ' ' + clock(t.due_time) : ''}`, t.estimate_minutes && dur(t.estimate_minutes), status === 'waiting' && 'Waiting'].filter(Boolean)
+  const bits = [parent?.title, t.due_on && `${late ? 'Was due' : 'Due'} ${relDayIn(t.due_on, s.today)}${t.due_time ? ' ' + clock(t.due_time) : ''}`, t.repeat && cap(sayRepeat(t.repeat, t.due_on)), t.estimate_minutes && dur(t.estimate_minutes), status === 'waiting' && 'Waiting'].filter(Boolean)
   return (
     <div className={`row task ${status}`} data-task={t.title}>
       <Tick status={done ? 'completed' : 'open'} size={22} color={colorOf(ix, t.id)} label={t.title} onClick={() => setTask(t.id, done ? 'todo' : 'done')} />
@@ -108,7 +117,8 @@ export function TaskRow({ t, where, extra }: { t: Task; where?: boolean; extra?:
         { text: 'Start a timer on it', run: () => startTimer({ object_id: t.id }), icon: <Timer size={15} /> },
         { text: 'Put it in the calendar', run: () => setQ({ ev: 'new', task: t.id }), icon: <CalendarDays size={15} /> },
         status !== 'waiting' && { text: 'Waiting on someone', run: () => act('PATCH', `/tasks/${t.id}`, { status: 'waiting' }) },
-        { text: 'Drop it', run: () => act('PATCH', `/tasks/${t.id}`, { status: 'dropped' }, { done: 'Dropped', undo: true }) },
+        t.repeat ? { text: 'Skip this one', run: () => act('PATCH', `/tasks/${t.id}`, { status: 'dropped' }, { done: 'Skipped. It will be back.', undo: true }) }
+          : { text: 'Drop it', run: () => act('PATCH', `/tasks/${t.id}`, { status: 'dropped' }, { done: 'Dropped', undo: true }) },
       ]}><MoreHorizontal size={16} /></Menu>
     </div>
   )
@@ -119,7 +129,7 @@ export function TaskAdd({ parent, status, today, autoFocus, placeholder = 'Add a
   const [v, setV] = useState('')
   const c = capture(v, ...nowIn(s.tz))
   const spot = c.within ? containers(index(s.objects)).find(({ o }) => o.title.toLowerCase().startsWith(c.within!)) : undefined
-  const hints = [c.due_on && relDay(c.due_on, s.today) + (c.due_time ? ' ' + clock(c.due_time) : ''), c.priority && `priority ${c.priority}`, c.estimate_minutes && dur(c.estimate_minutes), c.within && (spot ? `in ${spot.o.title}` : `nothing called ${c.within}`)].filter(Boolean)
+  const hints = [c.due_on && relDay(c.due_on, s.today) + (c.due_time ? ' ' + clock(c.due_time) : ''), c.repeat && sayRepeat(c.repeat, c.due_on), c.priority && `priority ${c.priority}`, c.estimate_minutes && dur(c.estimate_minutes), c.within && (spot ? `in ${spot.o.title}` : `nothing called ${c.within}`)].filter(Boolean)
   const add = async () => {
     const { title, within: _w, ...task } = c
     if (!title) return

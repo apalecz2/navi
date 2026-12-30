@@ -59,7 +59,16 @@ func (s *Service) State(ctx context.Context) (State, error) {
 	get(func() (e error) { st.Links, e = s.st.ListLinks(ctx); return })
 	get(func() (e error) { st.Habits, e = s.Habits(ctx); return })
 	get(func() (e error) { st.Goals, e = s.Goals(ctx); return })
-	get(func() (e error) { st.Tasks, e = s.st.ListTasks(ctx); return })
+	get(func() (e error) {
+		if st.Tasks, e = s.st.ListTasks(ctx); e != nil {
+			return e
+		}
+		// A repeat whose turn has not come is on no page and not on the map.
+		later := map[string]bool{}
+		st.Tasks = slices.DeleteFunc(st.Tasks, func(t store.Task) bool { later[t.ID] = t.Hidden(st.Today); return later[t.ID] })
+		st.Objects = slices.DeleteFunc(st.Objects, func(o store.Object) bool { return later[o.ID] })
+		return nil
+	})
 	get(func() (e error) { st.Categories, e = s.st.ListCategories(ctx); return })
 	get(func() (e error) { st.Calendars, e = s.st.ListCalendars(ctx); return })
 	get(func() (e error) { st.Conflicts, e = s.st.ListConflicts(ctx); return })

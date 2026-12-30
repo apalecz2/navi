@@ -1,9 +1,10 @@
 import { Archive, ArrowUpRight, CalendarPlus, Play, Plus, X } from 'lucide-react'
 import { Suspense, useState } from 'react'
-import { HabitExtras, readWhen, StepsEditor, WhenPicker, writeWhen } from './forms'
+import { HabitExtras, PrioritySelect, readWhen, StepsEditor, WhenPicker, writeWhen } from './forms'
 import { addDays, clock, containers, dur, entryMinutes, index, isContainer, monthDay, pathOf, plural, relDay, wall, within } from './lib'
 import { openObject, startTimer, TaskAdd, TypeIcon, typeName } from './parts'
 import { part } from './load'
+import { Group, Moment, Reminders, RepeatPick } from './when'
 import { go, open, setQ, useLoc } from './router'
 import { act, toast, useQuery, useRange, useS } from './store'
 import type { Goal, Habit, HistoryRow, Link, Obj, Step, Task, Tracker, TrackerLog } from './types'
@@ -142,8 +143,10 @@ function TaskDetail({ t }: { t: Task }) {
   const spent = (r?.time ?? []).filter((e) => e.object_id === t.id).reduce((n, e) => n + entryMinutes(e), 0)
   return <>
     <Field label="Status" row><select value={t.status} onChange={(e) => save({ status: e.target.value })}>{[['backlog', 'Someday'], ['todo', 'To do'], ['doing', 'Doing'], ['waiting', 'Waiting'], ['done', 'Done'], ['dropped', 'Dropped']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
-    <Field label="Due" row><span className="inline"><input type="date" aria-label="Due date" value={t.due_on ?? ''} onChange={(e) => save({ due_on: e.target.value })} />{t.due_on && <input type="time" aria-label="Due time" value={t.due_time ?? ''} onChange={(e) => save({ due_time: e.target.value })} />}</span></Field>
-    <Field label="Priority" row><select value={t.priority} onChange={(e) => save({ priority: +e.target.value })}><option value={0}>None</option><option value={1}>Low</option><option value={2}>Medium</option><option value={3}>High</option></select></Field>
+    <Field label="Due" row><Moment kind="both" clear label="Due" placeholder="No date. Try fri 2pm" value={(t.due_on ?? '') + (t.due_time ? 'T' + t.due_time : '')} set={(v) => save({ due_on: v.slice(0, 10), due_time: v.slice(11) })} /></Field>
+    <Field label="Repeats" row><RepeatPick rule={t.repeat} due={t.due_on ?? s.today} set={(repeat) => save({ repeat })} /></Field>
+    <Group label="Reminders"><Reminders rules={t.reminders} date={t.due_on} time={t.due_time} set={(reminders) => save({ reminders })} /></Group>
+    <Field label="Priority" row><PrioritySelect value={t.priority} set={(priority) => save({ priority })} /></Field>
     <Field label="Estimate" row><span className="inline"><Edit type="number" min={0} aria-label="Estimate in minutes" value={String(t.estimate_minutes ?? '')} save={(v) => save({ estimate_minutes: +v || 0 })} /> min{spent > 0 && <small>{dur(spent)} spent</small>}</span></Field>
     <Toggle label="Do today" on={t.focus_on === s.today} set={(v) => save({ focus_on: v ? s.today : '' })} />
     <div className="acts"><Button tip="Time how long you spend on it" onClick={() => startTimer({ object_id: t.id })}>Start timer</Button><Button tip="Book time for it in the calendar" onClick={() => setQ({ ev: 'new', task: t.id })}><CalendarPlus size={15} />Set time aside</Button></div>
@@ -175,7 +178,7 @@ function TrackerDetail({ t }: { t: Tracker }) {
   const [v, setV] = useState('')
   const save = (b: Partial<Tracker>) => act('PUT', `/trackers/${t.id}`, { unit: t.unit, target: t.target, direction: t.direction, ...b })
   return <>
-    <form className="inline" onSubmit={async (e) => { e.preventDefault(); if (v !== '' && (await act('POST', `/trackers/${t.id}/log`, { date, value: +v.replace(',', '.'), note: '' }))) setV('') }}><input type="date" aria-label="Day" max={s.today} value={date} onChange={(e) => setDate(e.target.value)} /><input inputMode="decimal" aria-label="Value" value={v} placeholder={t.unit || 'Value'} onChange={(e) => setV(e.target.value)} /><Button tip="Record this number" kind="main" type="submit">Log</Button></form>
+    <form className="inline" onSubmit={async (e) => { e.preventDefault(); if (v !== '' && (await act('POST', `/trackers/${t.id}/log`, { date, value: +v.replace(',', '.'), note: '' }))) setV('') }}><Moment kind="date" label="Day" max={s.today} value={date} set={setDate} /><input inputMode="decimal" aria-label="Value" value={v} placeholder={t.unit || 'Value'} onChange={(e) => setV(e.target.value)} /><Button tip="Record this number" kind="main" type="submit">Log</Button></form>
     {logs.length > 1 ? <Line label="Last year" unit={t.unit} pts={logs.map((l) => ({ d: l.on_date, v: l.value }))} target={t.target} /> : <p className="dim">Two entries make a chart.</p>}
     <div className="three"><Field label="Unit"><Edit value={t.unit} save={(unit) => save({ unit })} /></Field><Field label="Target"><Edit type="number" step="any" value={String(t.target ?? '')} save={(x) => save({ target: x === '' ? null : +x })} /></Field><Field label="Better is"><select value={t.direction} onChange={(e) => save({ direction: e.target.value as any })}><option value="up">Higher</option><option value="down">Lower</option></select></Field></div>
     {logs.length > 0 && <details><summary>Every entry</summary>{[...logs].reverse().map((l) => <p key={l.on_date} className="hist">{l.value} {t.unit}<small>{monthDay(l.on_date)} <button className="link" onClick={() => act('POST', `/trackers/${t.id}/log`, { date: l.on_date, value: null, note: '' })}>Remove</button></small></p>)}</details>}

@@ -305,7 +305,7 @@ func (s *Store) CreateObject(ctx context.Context, n NewObject) (Object, error) {
 
 var entityCols = map[string]map[string]bool{
 	"object": set("parent_id", "target_id", "title", "x", "y", "w", "h", "z", "color", "props", "archived_at"),
-	"task":   set("status", "priority", "estimate_minutes", "due_on", "due_time", "focus_on", "notes", "completed_at"),
+	"task":   set("status", "priority", "estimate_minutes", "due_on", "due_time", "focus_on", "notes", "completed_at", "repeat", "series_id", "appears_on", "reminders"),
 }
 
 var entityTable = map[string]string{"object": "objects", "task": "tasks"}

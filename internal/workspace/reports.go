@@ -57,6 +57,7 @@ func (s *Service) Burndown(ctx context.Context, scope, from, to, unit string) ([
 		status   string
 		estimate float64
 		parent   string
+		repeats  bool
 	}
 	tasks := map[string]*state{}
 	out := []BurnDay{}
@@ -81,6 +82,8 @@ func (s *Service) Burndown(ctx context.Context, scope, from, to, unit string) ([
 					t.status, _ = v.(string)
 				case "estimate_minutes":
 					t.estimate, _ = v.(float64)
+				case "repeat":
+					t.repeats = v != "" // chores come back for ever; they are not work to burn down
 				case "parent_id":
 					t.parent, _ = v.(string)
 				}
@@ -88,7 +91,7 @@ func (s *Service) Burndown(ctx context.Context, scope, from, to, unit string) ([
 		}
 		b := BurnDay{Date: d}
 		for _, t := range tasks {
-			if !t.live || t.status == "dropped" || inside != nil && !inside[t.parent] {
+			if !t.live || t.repeats || t.status == "dropped" || inside != nil && !inside[t.parent] {
 				continue
 			}
 			n := 1

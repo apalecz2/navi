@@ -245,29 +245,29 @@ func (s *Store) DeleteCalendar(ctx context.Context, id string) error {
 
 // Event is a calendar event. For a repeating one StartsAt anchors the rule.
 type Event struct {
-	ID            string          `json:"id"`
-	CalendarID    string          `json:"calendar_id"`
-	UID           string          `json:"-"`
-	Title         string          `json:"title"`
-	StartsAt      string          `json:"starts_at"`
-	EndsAt        string          `json:"ends_at"`
-	AllDay        bool            `json:"all_day"`
-	TZ            string          `json:"tz"`
-	RRule         string          `json:"rrule"`
-	Exdates       []string        `json:"exdates"`
-	Location      string          `json:"location"`
-	Notes         string          `json:"notes"`
-	RemindMinutes *int            `json:"remind_minutes"`
-	ReadOnly      bool            `json:"read_only"`
-	TaskID        *string         `json:"task_id"`
-	Href          *string         `json:"-"`
-	ETag          *string         `json:"-"`
-	Raw           *string         `json:"-"`
-	Base          json.RawMessage `json:"-"`
-	Dirty         bool            `json:"-"`
-	DeletedAt     *string         `json:"-"`
-	CreatedAt     string          `json:"created_at"`
-	UpdatedAt     string          `json:"updated_at"`
+	ID         string          `json:"id"`
+	CalendarID string          `json:"calendar_id"`
+	UID        string          `json:"-"`
+	Title      string          `json:"title"`
+	StartsAt   string          `json:"starts_at"`
+	EndsAt     string          `json:"ends_at"`
+	AllDay     bool            `json:"all_day"`
+	TZ         string          `json:"tz"`
+	RRule      string          `json:"rrule"`
+	Exdates    []string        `json:"exdates"`
+	Location   string          `json:"location"`
+	Notes      string          `json:"notes"`
+	Reminders  []string        `json:"reminders"`
+	ReadOnly   bool            `json:"read_only"`
+	TaskID     *string         `json:"task_id"`
+	Href       *string         `json:"-"`
+	ETag       *string         `json:"-"`
+	Raw        *string         `json:"-"`
+	Base       json.RawMessage `json:"-"`
+	Dirty      bool            `json:"-"`
+	DeletedAt  *string         `json:"-"`
+	CreatedAt  string          `json:"created_at"`
+	UpdatedAt  string          `json:"updated_at"`
 
 	Overrides []EventOverride `json:"overrides,omitempty"`
 }
@@ -283,7 +283,7 @@ type EventOverride struct {
 	Notes         string `json:"notes"`
 }
 
-const eventRowCols = `id, calendar_id, uid, title, starts_at, ends_at, all_day, tz, rrule, exdates, location, notes, remind_minutes, read_only, task_id, href, etag, raw, base, dirty, deleted_at, created_at, updated_at`
+const eventRowCols = `id, calendar_id, uid, title, starts_at, ends_at, all_day, tz, rrule, exdates, location, notes, reminders, read_only, task_id, href, etag, raw, base, dirty, deleted_at, created_at, updated_at`
 
 type jsonStrings []string
 
@@ -297,7 +297,7 @@ func (j *jsonStrings) Scan(v any) error {
 
 func eventRowDest(e *Event) []any {
 	return []any{&e.ID, &e.CalendarID, &e.UID, &e.Title, &e.StartsAt, &e.EndsAt, &e.AllDay, &e.TZ, &e.RRule, (*jsonStrings)(&e.Exdates),
-		&e.Location, &e.Notes, &e.RemindMinutes, &e.ReadOnly, &e.TaskID, &e.Href, &e.ETag, &e.Raw, (*rawText)(&e.Base), &e.Dirty, &e.DeletedAt, &e.CreatedAt, &e.UpdatedAt}
+		&e.Location, &e.Notes, (*jsonStrings)(&e.Reminders), &e.ReadOnly, &e.TaskID, &e.Href, &e.ETag, &e.Raw, (*rawText)(&e.Base), &e.Dirty, &e.DeletedAt, &e.CreatedAt, &e.UpdatedAt}
 }
 
 func (s *Store) events(ctx context.Context, where string, args ...any) ([]Event, error) {
@@ -364,6 +364,13 @@ func (s *Store) PutEvent(ctx context.Context, e Event) (Event, error) {
 	if err != nil {
 		return e, fmt.Errorf("store: put event: %w", err)
 	}
+	if e.Reminders == nil {
+		e.Reminders = []string{}
+	}
+	rem, err := json.Marshal(e.Reminders)
+	if err != nil {
+		return e, fmt.Errorf("store: put event: %w", err)
+	}
 	var base any
 	if len(e.Base) > 0 {
 		base = string(e.Base)
@@ -371,10 +378,10 @@ func (s *Store) PutEvent(ctx context.Context, e Event) (Event, error) {
 	err = s.wtx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO events (`+eventRowCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT (id) DO UPDATE SET title = excluded.title, starts_at = excluded.starts_at, ends_at = excluded.ends_at, all_day = excluded.all_day, tz = excluded.tz,
-  rrule = excluded.rrule, exdates = excluded.exdates, location = excluded.location, notes = excluded.notes, remind_minutes = excluded.remind_minutes,
+  rrule = excluded.rrule, exdates = excluded.exdates, location = excluded.location, notes = excluded.notes, reminders = excluded.reminders,
   read_only = excluded.read_only, task_id = excluded.task_id, href = excluded.href, etag = excluded.etag, raw = excluded.raw, base = excluded.base,
   dirty = excluded.dirty, deleted_at = excluded.deleted_at, updated_at = excluded.updated_at`,
-			e.ID, e.CalendarID, e.UID, e.Title, e.StartsAt, e.EndsAt, e.AllDay, e.TZ, e.RRule, string(ex), e.Location, e.Notes, e.RemindMinutes,
+			e.ID, e.CalendarID, e.UID, e.Title, e.StartsAt, e.EndsAt, e.AllDay, e.TZ, e.RRule, string(ex), e.Location, e.Notes, string(rem),
 			e.ReadOnly, e.TaskID, e.Href, e.ETag, e.Raw, base, e.Dirty, e.DeletedAt, e.CreatedAt, e.UpdatedAt); err != nil {
 			return fmt.Errorf("store: put event: %w", err)
 		}

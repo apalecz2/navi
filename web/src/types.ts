@@ -31,6 +31,7 @@ export type TaskStatus = 'backlog' | 'todo' | 'doing' | 'waiting' | 'done' | 'dr
 export type Task = {
   id: string; parent_id: string | null; title: string; status: TaskStatus; priority: number; estimate_minutes: number | null
   due_on: string | null; due_time: string | null; focus_on: string | null; notes: string; completed_at: string | null; created_at: string
+  repeat: string; series_id: string | null; appears_on: string | null; reminders: string[]
 }
 export type NoteBrief = { id: string; excerpt: string; journal_on: string | null; updated_at: string }
 export type Note = { id: string; title: string; body: string; journal_on: string | null; updated_at: string }
@@ -54,7 +55,7 @@ export type State = {
 }
 export type Instance = {
   event_id: string; calendar_id: string; title: string; starts_at: string; ends_at: string; all_day: boolean; date?: string; end_date?: string
-  location: string; notes: string; repeats: boolean; original_start: string; read_only: boolean; task_id: string | null; remind_minutes: number | null
+  location: string; notes: string; repeats: boolean; original_start: string; read_only: boolean; task_id: string | null; reminders: string[]
 }
 export type StepLog = { occurrence_id: string; step_id: string; set_no: number; reps: number | null; weight_kg: number | null; seconds: number | null; at: string }
 export type Range = {

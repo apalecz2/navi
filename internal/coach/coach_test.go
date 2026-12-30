@@ -165,8 +165,8 @@ func TestMorningPlanAndTaskReminder(t *testing.T) {
 	title, due, at, start := "Pay rent", k.Date(1), "14:00", k.Date(1)+"T10:00"
 	_, err := k.CreateTask(k.Act(), ws.TaskInput{Title: &title, DueOn: &due, DueTime: &at}, ws.Placement{})
 	k.Ok(err)
-	dentist, thirty := "Dentist", 30
-	_, err = k.CreateEvent(k.Act(), ws.EventInput{Title: &dentist, Start: &start, RemindMinutes: &thirty})
+	dentist, thirty := "Dentist", []string{"m:30"}
+	_, err = k.CreateEvent(k.Act(), ws.EventInput{Title: &dentist, Start: &start, Reminders: &thirty})
 	k.Ok(err)
 
 	k.At(1, 8, 1)
@@ -188,7 +188,7 @@ func TestMorningPlanAndTaskReminder(t *testing.T) {
 	ph.got = nil
 	k.At(1, 15, 1)
 	k.Ok(c.Tick(k.Ctx))
-	if got := ph.take(); got != "Pay rent" {
+	if got := ph.take(); got != "Pay rent\nDue today at 2:00pm" {
 		t.Fatalf("the reminder did not come back: %q", got)
 	}
 }
@@ -402,5 +402,37 @@ func TestTypedMessages(t *testing.T) {
 	withChat := coach.New(k.Service, &phone{}, k.Log, coach.Options{Chat: true})
 	if _, ok := withChat.Text(k.Ctx, "hello"); ok {
 		t.Fatal("free text belongs to the chat model when there is one")
+	}
+}
+
+func TestSeveralRemindersEachComeOnce(t *testing.T) {
+	k, c, ph := setup(t)
+	title, due := "Submit form", k.Date(1)
+	rules := []string{"d:1:17:00", "d:0:09:30"}
+	_, err := k.CreateTask(k.Act(), ws.TaskInput{Title: &title, DueOn: &due, Reminders: &rules}, ws.Placement{})
+	k.Ok(err)
+	flight, start, both := "Flight", k.Date(1)+"T15:00", []string{"m:180", "m:60"}
+	_, err = k.CreateEvent(k.Act(), ws.EventInput{Title: &flight, Start: &start, Reminders: &both})
+	k.Ok(err)
+	for _, step := range []struct {
+		day, h, m int
+		want      string
+	}{
+		{0, 17, 1, "Submit form\nDue tomorrow"}, {0, 17, 2, ""},
+		{1, 9, 31, "Submit form\nDue today"}, {1, 9, 32, ""},
+		{1, 12, 1, "Flight, 3:00pm"}, {1, 13, 0, ""}, {1, 14, 1, "Flight, 3:00pm"}, {1, 15, 1, ""},
+	} {
+		k.At(step.day, step.h, step.m)
+		ph.got = nil
+		k.Ok(c.Tick(k.Ctx))
+		got := ""
+		for _, m := range ph.got {
+			if strings.HasPrefix(m.Body, "Submit form") || strings.HasPrefix(m.Body, "Flight") {
+				got = m.Body
+			}
+		}
+		if got != step.want {
+			t.Fatalf("day %d %02d:%02d said %q, want %q", step.day, step.h, step.m, got, step.want)
+		}
 	}
 }

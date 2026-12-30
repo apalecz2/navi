@@ -214,7 +214,7 @@ func localTime(stored string, loc *time.Location) string {
 	if err != nil {
 		return stored
 	}
-	return at.In(loc).Format("Mon 2 Jan, 15:04")
+	return at.In(loc).Format("Mon 2 Jan, " + domain.SpokenClock)
 }
 
 func formatTimestamps(occs []agent.Occurrence, loc *time.Location) string {

@@ -362,11 +362,12 @@ func run() error {
 	}
 	// Taps on a reminder come in through the resolve route, so the store it uses
 	// is the one that still accepts them after the day has closed.
+	app := web.New()
 	srv := httpapi.New(cfg.HTTP, log, h, m, workspace.Resolver{Store: st, WS: ws}, mat, claimFloor, cfg.Schedule.DefaultTZ, forwarded,
 		statsSvc,
-		web.New(),
+		app,
 		calFeed,
-		wsapi.New(ws, log.With("component", "api"), syncer, connect),
+		wsapi.New(ws, log.With("component", "api"), syncer, connect).Serving(app.Build()),
 		mcpserver.New(ws, log.With("component", "mcp"), accessKey, cfg.PublicURL))
 	serveErr := make(chan error, 1)
 	go func() {

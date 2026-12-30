@@ -1,5 +1,5 @@
 import { Background, BackgroundVariant, BaseEdge, ConnectionMode, Controls, EdgeLabelRenderer, getBezierPath, Handle, MiniMap, NodeResizer, NodeToolbar, Position, ReactFlow, ReactFlowProvider, useInternalNode, useReactFlow, useNodesInitialized, type Connection, type Edge, type EdgeProps, type Node, type NodeChangeset, type NodeProps } from '@xyflow/react'
-import { Archive, ArrowDownRight, CornerDownRight, LayoutGrid, Maximize2, PanelRight, Plus, Shapes, Type } from 'lucide-react'
+import { Archive, ArrowDownRight, CornerDownRight, LayoutGrid, Maximize2, Minimize2, MoveVertical, PanelRight, Plus, Shapes, Type } from 'lucide-react'
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { spot } from './forms'
 import { addDays, colorOf, index, isContainer, paint, range as days, relDay, within } from './lib'
@@ -34,19 +34,28 @@ const Card = memo(function Card({ data, selected, id }: NodeProps<N>) {
   const ix = index(s.objects)
   const o = data.o
   const real = o.type === 'shortcut' && o.target_id ? ix.by.get(o.target_id) : o
-  const sized = o.type === 'view' || o.type === 'shape' || o.type === 'text' || o.type === 'note'
+  const box = !!real && isContainer(real.type)
+  const sized = box || o.type === 'view' || o.type === 'shape' || o.type === 'text' || o.type === 'note'
   const resize = (_: unknown, p: { x: number; y: number; width: number; height: number }) => act('PATCH', '/objects', { [id]: { x: Math.round(p.x), y: Math.round(p.y), w: Math.round(p.width), h: Math.round(p.height) } })
+  const patch = (f: object) => act('PATCH', '/objects', { [id]: f })
+  const card = useRef<HTMLDivElement>(null)
+  const fit = () => {
+    const el = card.current, list = el?.querySelector<HTMLElement>('.kids'), row = list?.firstElementChild as HTMLElement | null
+    if (el && list && row) void patch({ w: Math.round(el.offsetWidth), h: Math.min(1600, list.offsetTop + +list.dataset.n! * (row.offsetHeight + 4) + 16) })
+  }
   return (
     <>
       <NodeToolbar className="nodetools">
         {real && isContainer(real.type) && <Icon label="Go inside" onClick={() => enter(real.id)}><Maximize2 size={15} /></Icon>}
+        {box && <Icon label="Fit to contents" tip="Make it tall enough to show everything in it" onClick={fit}><MoveVertical size={15} /></Icon>}
+        {box && o.h > 0 && <Icon label="Back to small" tip="Go back to the short version" onClick={() => patch({ w: 0, h: 0 })}><Minimize2 size={15} /></Icon>}
         <Icon label="Details" onClick={() => open(id)}><PanelRight size={15} /></Icon>
-        <Icon label="Archive" onClick={() => archive(o)}><Archive size={15} /></Icon>
+        <Icon label="Archive" tip="Put it away. You can undo this. (Delete)" onClick={() => archive(o)}><Archive size={15} /></Icon>
       </NodeToolbar>
-      {sized && <NodeResizer isVisible={!!selected} minWidth={120} minHeight={o.type === 'text' ? 36 : 80} onResizeEnd={resize} />}
+      {sized && <NodeResizer isVisible={!!selected} minWidth={120} minHeight={o.type === 'text' ? 36 : box ? 60 : 80} onResizeEnd={resize} />}
       <Dots />
-      <div className={`card t-${o.type}` + (data.drop ? ' drop' : '')} data-title={real?.title} style={{ '--tint': colorOf(ix, real?.id ?? o.id) } as any}>
-        {o.type === 'shortcut' && <span className="badge" title="Shortcut"><ArrowDownRight size={12} /></span>}
+      <div ref={card} className={`card t-${o.type}` + (data.drop ? ' drop' : '')} data-title={real?.title} style={{ '--tint': colorOf(ix, real?.id ?? o.id) } as any}>
+        {o.type === 'shortcut' && <span className="badge" data-tip="A shortcut to something kept elsewhere"><ArrowDownRight size={12} /></span>}
         {real ? <Body o={real} s={s} selected={!!selected} /> : <p className="dim">What this pointed at was archived.</p>}
       </div>
     </>
@@ -87,11 +96,11 @@ function Container({ o, s, enter }: { o: Obj; s: State; enter: (id: string) => v
   const left = tasks.filter(isOpen).length
   const kids = (ix.kids.get(o.id) ?? []).filter((k) => k.title && !['view', 'text', 'shape', 'shortcut'].includes(k.type) && (k.type !== 'task' || isOpen(tasks.find((t) => t.id === k.id)!)))
   return (
-    <button type="button" className="plain container" onDoubleClick={(e) => { e.stopPropagation(); enter(o.id) }} onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); enter(o.id) } }}>
+    <button type="button" className={'plain container' + (o.h ? ' sized' : '')} data-tip="Double-click to go inside" onDoubleClick={(e) => { e.stopPropagation(); enter(o.id) }} onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); enter(o.id) } }}>
       <span className="ct"><TypeIcon type={o.type} />{o.title}</span>
       <span className="counts">{habits.length > 0 && <span><i className="ring" style={{ '--p': done / habits.length } as any} />{done}/{habits.length} today</span>}{left > 0 && <span>{left} open</span>}{o.type === 'project' && tasks.length > 0 && <span>{Math.round(((tasks.length - left) / tasks.length) * 100)}% done</span>}</span>
-      {kids.slice(0, 4).map((k) => <span key={k.id} className="kid"><TypeIcon type={k.type} size={12} />{k.title}</span>)}
-      {kids.length > 4 && <span className="kid dim">and {kids.length - 4} more</span>}
+      <span className={'kids' + (o.h ? ' nowheel' : '')} data-n={kids.length}>{(o.h ? kids : kids.slice(0, kids.length > 5 ? 4 : 5)).map((k) => <span key={k.id} className="kid"><TypeIcon type={k.type} size={12} />{k.title}</span>)}</span>
+      {!o.h && kids.length > 5 && <span className="kid dim">and {kids.length - 4} more</span>}
       {!kids.length && <span className="kid dim">Empty. {matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Double-click'} to go in.</span>}
     </button>
   )
@@ -166,7 +175,7 @@ const views = new Map<string, { x: number; y: number; zoom: number }>()
 
 export function MapPage({ id }: { id: string | null }) {
   const s = useS()
-  if (id && !index(s.objects).by.has(id)) return <div className="page"><Crumbs id={null} /><p>That part of the map was archived or removed.</p><Button onClick={() => go('/map')}>Go to the top</Button></div>
+  if (id && !index(s.objects).by.has(id)) return <div className="page"><Crumbs id={null} /><p>That part of the map was archived or removed.</p><Button tip="Open the top of the map" onClick={() => go('/map')}>Go to the top</Button></div>
   return <ReactFlowProvider key={id ?? 'root'}><Canvas id={id} /></ReactFlowProvider>
 }
 
@@ -274,7 +283,7 @@ function Canvas({ id }: { id: string | null }) {
           {!phone && <Controls showInteractive={false} position="bottom-right" />}
           {!phone && kids.length > 8 && <MiniMap pannable zoomable position="bottom-left" nodeColor={(n) => paint((n as N).data.o.color)} />}
         </ReactFlow>
-        {!kids.length && <div className="mapempty"><p>Nothing in here yet.</p><Button kind="main" onClick={() => add('task')}><Plus size={16} />Add the first thing</Button></div>}
+        {!kids.length && <div className="mapempty"><p>Nothing in here yet.</p><Button tip="Add a task here" kind="main" onClick={() => add('task')}><Plus size={16} />Add the first thing</Button></div>}
         <div className="dock" role="toolbar" aria-label="Add to the map">
           {(['task', 'habit', 'note', 'goal', 'tracker', 'project', 'area'] as ObjType[]).slice(0, phone ? 3 : 7).map((t) => <Icon key={t} label={`Add ${typeName[t].toLowerCase()}`} onClick={() => add(t)}><TypeIcon type={t} size={18} />{!phone && <span>{typeName[t]}</span>}</Icon>)}
           <Menu label="Add a view" className="icon" items={viewNames.map(([v, text]) => ({ text, run: () => plain('view', { view: v }, '', v === 'kanban' ? { w: 760, h: 380 } : v === 'heatmap' ? { w: 520, h: 230 } : { w: 460, h: 320 }, undefined, id) }))}><LayoutGrid size={18} />{!phone && <span>View</span>}</Menu>

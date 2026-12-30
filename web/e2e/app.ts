@@ -52,7 +52,7 @@ export const test = base.extend<{ app: App; ready: void }>({
     if (!info.tags.includes('@first')) await app.api('PATCH', '/settings', { onboarded: true })
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
-    page.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|status of 4/.test(m.text())) errors.push(m.text()) })
+    page.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|status of 4|dynamically imported module/.test(m.text())) errors.push(m.text()) })
     await use()
     expect(errors, 'errors in the page').toEqual([])
   }, { auto: true }],

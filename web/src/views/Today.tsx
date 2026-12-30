@@ -51,7 +51,7 @@ export function Today() {
           {total > 0 && <p className="progress"><meter min={0} max={total} value={done} aria-label="Done today" /> {done} of {total} done</p>}</div>
         <div className="daynav">
           <Icon label="Day before" onClick={() => to(-1)}><ChevronLeft size={18} /></Icon>
-          {!isToday && <Button small onClick={() => setQ({ date: null })}>Today</Button>}
+          {!isToday && <Button tip="Go back to today" small onClick={() => setQ({ date: null })}>Today</Button>}
           <Icon label="Day after" onClick={() => to(1)}><ChevronRight size={18} /></Icon>
         </div>
       </header>
@@ -61,7 +61,7 @@ export function Today() {
           <section aria-labelledby="h-habits">
             <h2 id="h-habits">Habits</h2>
             {s.paused_until && Date.parse(s.paused_until) > Date.now() && <p className="note">Everything is paused until {relDay(wall(s.paused_until, s.tz).slice(0, 10), s.today)}. <button className="link" onClick={() => act('POST', '/pause', {})}>Resume</button></p>}
-            {!d.r ? <div className="skeleton" /> : all.length === 0 ? <Empty action={<Button small onClick={() => setQ({ add: 'habit' })}><Plus size={14} />Add a habit</Button>}>Nothing repeats on this day.</Empty>
+            {!d.r ? <div className="skeleton" /> : all.length === 0 ? <Empty action={<Button tip="Add something that repeats" small onClick={() => setQ({ add: 'habit' })}><Plus size={14} />Add a habit</Button>}>Nothing repeats on this day.</Empty>
               : groups.filter(([, hs]) => hs.length).map(([name, hs]) => (
                 <div key={name}><h3>{name}</h3>{hs.map((h) => <HabitRow key={h.id} h={h} date={date} days={d.days} logs={d.r?.step_logs} />)}</div>
               ))}
@@ -114,12 +114,12 @@ function Next({ day }: { day: ReturnType<typeof useDay> }) {
     <section className="next" aria-label="Next up" style={{ '--tint': colorOf(index(s.objects), id) } as any}>
       {ev && <p className="soon">{ev.title} at {clock(wall(ev.starts_at, s.tz))}{ev.location && `, ${ev.location}`}</p>}
       {pick && <>
-        <div><small>Next up</small><strong><button className="plain" onClick={() => open(id!)}>{title}</button></strong>{why && <p>{why}</p>}</div>
+        <div><small>Next up</small><strong><button className="plain" data-tip="Open details" onClick={() => open(id!)}>{title}</button></strong>{why && <p>{why}</p>}</div>
         <div className="acts">
-          {steps ? <Button kind="main" onClick={() => go('/workout/' + h!.id)}>Start<ArrowRight size={16} /></Button>
-            : <Button kind="main" onClick={() => (h ? setDay(h.id, s.today, 'completed') : setTask(pick.t!.id, 'done'))}>Done</Button>}
-          {s.timer?.object_id !== id && !steps && <Button onClick={() => startTimer({ object_id: id })}>Start timer</Button>}
-          <Button kind="quiet" onClick={() => setSkip([...skip, id!])}>Later</Button>
+          {steps ? <Button tip="Open its steps with timers" kind="main" onClick={() => go('/workout/' + h!.id)}>Start<ArrowRight size={16} /></Button>
+            : <Button tip="Mark it done" kind="main" onClick={() => (h ? setDay(h.id, s.today, 'completed') : setTask(pick.t!.id, 'done'))}>Done</Button>}
+          {s.timer?.object_id !== id && !steps && <Button tip="Time how long you spend on it" onClick={() => startTimer({ object_id: id })}>Start timer</Button>}
+          <Button tip="Show me something else for now" kind="quiet" onClick={() => setSkip([...skip, id!])}>Later</Button>
         </div>
       </>}
     </section>
@@ -134,7 +134,7 @@ function Suggest({ have }: { have: Task[] }) {
   if (!pool.length || have.filter(isOpen).length >= 5) return null
   return (
     <div className="suggest"><h3>Could pull into today</h3>
-      {pool.map((t) => <button key={t.id} type="button" className="chip" onClick={() => act('PATCH', `/tasks/${t.id}`, { focus_on: s.today })}><Plus size={12} />{t.title}</button>)}
+      {pool.map((t) => <button key={t.id} type="button" className="chip" data-tip="Put it on today's list" onClick={() => act('PATCH', `/tasks/${t.id}`, { focus_on: s.today })}><Plus size={12} />{t.title}</button>)}
     </div>
   )
 }
@@ -151,7 +151,7 @@ function Schedule({ events, date }: { events: Instance[]; date: string }) {
             <li key={e.event_id + e.original_start} className={!e.all_day && Date.parse(e.ends_at) < now ? 'past' : ''}>
               <time>{e.all_day ? 'All day' : clock(wall(e.starts_at, s.tz))}</time>
               <i style={{ background: paint(s.calendars.find((c) => c.id === e.calendar_id)?.color) }} />
-              <button type="button" className="plain" onClick={() => setQ({ ev: e.event_id, orig: e.original_start })}><b>{e.title}</b>
+              <button type="button" className="plain" data-tip="Open details" onClick={() => setQ({ ev: e.event_id, orig: e.original_start })}><b>{e.title}</b>
                 <small>{[!e.all_day && dur((Date.parse(e.ends_at) - Date.parse(e.starts_at)) / 6e4), e.location].filter(Boolean).join(' · ')}</small></button>
               {e.location.startsWith('http') ? <a href={e.location} target="_blank" rel="noreferrer noopener">Join</a> : e.location && <MapPin size={14} aria-hidden />}
             </li>
@@ -165,7 +165,7 @@ function Schedule({ events, date }: { events: Instance[]; date: string }) {
 function QuickTimers() {
   const s = useS()
   return <div className="chips">{s.categories.filter((c) => !c.archived && c.name !== 'Sleep').slice(0, 6).map((c) => (
-    <button key={c.id} type="button" className="chip" onClick={() => startTimer({ category_id: c.id })}><i className="dot" style={{ background: paint(c.color) }} />{c.name}</button>
+    <button key={c.id} type="button" className="chip" data-tip={`Start timing ${c.name}`} onClick={() => startTimer({ category_id: c.id })}><i className="dot" style={{ background: paint(c.color) }} />{c.name}</button>
   ))}</div>
 }
 

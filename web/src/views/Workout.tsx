@@ -23,9 +23,9 @@ export function WorkoutPage({ id }: { id: string }) {
   return (
     <div className="page workout">
       <header className="pagehead"><div><button className="link" onClick={() => go('/today')}><ChevronLeft size={15} />Today</button><h1>{h.title}</h1><p>{relDay(date, s.today)}, {done} of {h.steps.length} done</p></div>
-        <Button small onClick={() => open(id)}>Edit routine</Button></header>
+        <Button tip="Change its steps" small onClick={() => open(id)}>Edit routine</Button></header>
       {h.steps.map((x) => <StepCard key={x.id} h={h} x={x} logs={logs} date={date} onSet={() => setRest(Date.now())} />)}
-      {done === h.steps.length && h.steps.length > 0 && <section className="next clear"><p><b>Done.</b> It is ticked off for {relDayIn(date, s.today)}.</p><Button kind="main" onClick={() => go('/today')}>Back to today</Button></section>}
+      {done === h.steps.length && h.steps.length > 0 && <section className="next clear"><p><b>Done.</b> It is ticked off for {relDayIn(date, s.today)}.</p><Button tip="Leave this and go to Today" kind="main" onClick={() => go('/today')}>Back to today</Button></section>}
       {rest && done < h.steps.length && <Rest from={rest} stop={() => setRest(null)} />}
     </div>
   )

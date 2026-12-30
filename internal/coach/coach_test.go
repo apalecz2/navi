@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/aidenpaleczny/navi/internal/coach"
 	"github.com/aidenpaleczny/navi/internal/domain"
+	"github.com/aidenpaleczny/navi/internal/store"
 	"github.com/aidenpaleczny/navi/internal/testkit"
 	"github.com/aidenpaleczny/navi/internal/transport"
 	ws "github.com/aidenpaleczny/navi/internal/workspace"
@@ -169,12 +171,12 @@ func TestMorningPlanAndTaskReminder(t *testing.T) {
 
 	k.At(1, 8, 1)
 	k.Ok(c.Tick(k.Ctx))
-	if got := ph.take(); !strings.Contains(got, "10:00  Dentist") || !strings.Contains(got, "Pay rent") || !strings.Contains(got, "Stretch") {
+	if got := ph.take(); !strings.Contains(got, "10:00am  Dentist") || !strings.Contains(got, "Pay rent") || !strings.Contains(got, "Stretch") {
 		t.Fatalf("%q", got)
 	}
 	k.At(1, 9, 31)
 	k.Ok(c.Tick(k.Ctx))
-	if got := ph.take(); got != "Dentist, 10:00" {
+	if got := ph.take(); got != "Dentist, 10:00am" {
 		t.Fatalf("%q", got)
 	}
 	k.At(1, 14, 0)
@@ -287,7 +289,7 @@ func TestTimeCheckinFillsTheGap(t *testing.T) {
 	_, err = k.PutTime(k.Act(), "", ws.TimeInput{StartedAt: &a, EndedAt: &b, Note: &note})
 	k.Ok(err)
 	k.Ok(c.Tick(k.Ctx))
-	if len(ph.got) != 1 || !strings.HasPrefix(ph.got[0].Body, "4h since 10:00") {
+	if len(ph.got) != 1 || !strings.HasPrefix(ph.got[0].Body, "4h since 10:00am") {
 		t.Fatalf("%q", ph.take())
 	}
 	r := c.Button(k.Ctx, button(ph.got[0].Buttons, "Deep work"))
@@ -356,6 +358,21 @@ func TestTypedMessages(t *testing.T) {
 	c.Button(k.Ctx, button(m.Buttons, "Tomorrow"))
 	tasks, _ := k.St.ListTasks(k.Ctx)
 	if len(tasks) != 1 || *tasks[0].FocusOn != k.Date(1) || tasks[0].Notes != "about the boiler" {
+		t.Fatalf("%+v", tasks)
+	}
+	m = ask("call the bank tomorrow 2pm")
+	if m.Body != "In your Inbox: Call the bank\nI will remind you tomorrow at 2:00pm." {
+		t.Fatalf("%+v", m)
+	}
+	if m = ask("Renew passport in 2 weeks #nowhere"); !strings.HasPrefix(m.Body, "In your Inbox: Renew passport #nowhere\nDue ") {
+		t.Fatalf("%+v", m)
+	}
+	c.Button(k.Ctx, button(m.Buttons, "No date"))
+	tasks, _ = k.St.ListTasks(k.Ctx)
+	if i := slices.IndexFunc(tasks, func(t store.Task) bool { return t.Title == "Call the bank" }); i < 0 || *tasks[i].DueOn != k.Date(1) || *tasks[i].DueTime != "14:00" {
+		t.Fatalf("%+v", tasks)
+	}
+	if i := slices.IndexFunc(tasks, func(t store.Task) bool { return strings.HasPrefix(t.Title, "Renew") }); i < 0 || tasks[i].DueOn != nil {
 		t.Fatalf("%+v", tasks)
 	}
 	ask("/start deep work")

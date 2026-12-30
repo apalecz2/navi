@@ -32,7 +32,11 @@ type API struct {
 	log     *slog.Logger
 	sync    Syncer
 	connect map[string]string
+	build   string
 }
+
+// Serving says which build of the browser app this server hands out.
+func (a *API) Serving(build string) *API { a.build = build; return a }
 
 // New returns an API. sync may be nil. connect is shown on the settings page:
 // what to paste into Claude to connect it.
@@ -181,7 +185,7 @@ func (a *API) Mount(mux *http.ServeMux) {
 	route("GET /state", handle(a, func(ctx context.Context, _ *http.Request, _ none) (workspace.State, error) { return a.ws.State(ctx) }))
 	route("GET /rev", handle(a, func(ctx context.Context, _ *http.Request, _ none) (map[string]any, error) {
 		today, _ := a.ws.Today(ctx)
-		return map[string]any{"rev": a.st.Rev(), "today": today}, nil
+		return map[string]any{"rev": a.st.Rev(), "today": today, "build": a.build}, nil
 	}))
 	route("GET /range", handle(a, func(ctx context.Context, r *http.Request, _ none) (workspace.Range, error) {
 		return a.ws.Range(ctx, q(r, "from"), q(r, "to"))

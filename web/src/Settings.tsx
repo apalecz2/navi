@@ -41,7 +41,7 @@ export function SettingsPage() {
         {link && <><Secret label="Address" value={`${base}/mcp`} /><Secret label="Access key" value={link.key} />
           <h3>claude.ai and the phone app</h3><p>Settings, Connectors, Add custom connector. Paste the address, then the key when a Navi page asks for it.{!link.url && ' This needs PUBLIC_URL set on the server, and an address Claude can reach.'}</p>
           <h3>Claude Code</h3><pre tabIndex={0}>claude mcp add --transport http navi {base}/mcp --header "Authorization: Bearer YOUR_KEY"</pre>
-          <Button small onClick={() => act('POST', '/revoke', undefined, { done: 'Every connected app was signed out' })}>Sign out connected apps</Button></>}</section>
+          <Button tip="Claude and anything else connected must sign in again" small onClick={() => act('POST', '/revoke', undefined, { done: 'Every connected app was signed out' })}>Sign out connected apps</Button></>}</section>
       <ImportBox />
       <section><h2>Your data</h2><p className="dim">Everything, as one JSON file.</p><a className="btn plain" href="/api/ws/export" download><Download size={15} />Download a copy</a></section>
     </div>
@@ -65,7 +65,7 @@ function Categories() {
       <Edit aria-label="Name" value={c.name} save={(name) => name.trim() && put({ ...c, name })} />
       <select aria-label={`${c.name} counts as`} value={c.counts_as} onChange={(e) => put({ ...c, counts_as: e.target.value })}><option value="productive">Well spent</option><option value="neutral">Neither</option><option value="wasted">Wasted</option></select>
       <button type="button" className="link" onClick={() => put({ ...c, archived: !c.archived })}>{c.archived ? 'Show' : 'Hide'}</button></div>)}
-    <Button small onClick={() => put({ id: '', name: 'New category', color: '#8a94a6', counts_as: 'neutral', position: s.categories.length + 1, archived: false })}>Add a category</Button></section>
+    <Button tip="Add another kind of time" small onClick={() => put({ id: '', name: 'New category', color: '#8a94a6', counts_as: 'neutral', position: s.categories.length + 1, archived: false })}>Add a category</Button></section>
 }
 
 type Sync = { configured: boolean; account?: string; last_sync?: string; error?: string; held?: boolean }
@@ -77,7 +77,7 @@ function SyncBox({ feed }: { feed?: string }) {
   return <section id="calendar"><h2>Apple Calendar</h2>
     {!st ? null : st.configured ? <>
       <p>{st.error ? <span className="late">{st.error}</span> : st.last_sync ? `In step with ${st.account}, last checked ${clock(wall(st.last_sync, s.tz))}.` : `Connecting to ${st.account}…`}</p>
-      <Button small onClick={() => call('POST', '/sync').then(() => toast('Checking now'))}><RefreshCw size={14} />{st.held ? 'Accept and sync' : 'Sync now'}</Button></>
+      <Button tip="Check Apple Calendar now" small onClick={() => call('POST', '/sync').then(() => toast('Checking now'))}><RefreshCw size={14} />{st.held ? 'Accept and sync' : 'Sync now'}</Button></>
       : <p className="dim">Not connected. On the server, set CALDAV_USERNAME to your Apple ID and CALDAV_PASSWORD to an app-specific password, and make a calendar named Navi in Apple Calendar. Events then travel both ways; your other calendars show up here and are never changed.</p>}
     {feed && <Secret label="Habit feed" value={location.origin + feed} />}</section>
 }
@@ -111,6 +111,6 @@ function ImportBox() {
         <option value="new">{c.kind === 'tracker' ? 'A new number to track' : 'A new habit'}</option><option value="skip">Leave out</option>{(c.kind === 'tracker' ? s.trackers : s.habits).map((h) => <option key={h.id} value={h.id}>{h.title}</option>)}</select></td>
         <td>{c.kind === 'tracker' ? `${c.values} values` : `${c.done} done, ${c.missed} missed, ${c.blank} blank`}</td></tr>)}</tbody></table></div>
       <Field label="Put new ones in" row><select value={parent} onChange={(e) => setParent(e.target.value)}><option value="">Top of the map</option>{containers(index(s.objects)).map(({ o, label }) => <option key={o.id} value={o.id}>{label}</option>)}</select></Field>
-      <Button kind="main" onClick={() => run(true)}>Import {res.rows} days</Button></>}
+      <Button tip="Add these days to your history" kind="main" onClick={() => run(true)}>Import {res.rows} days</Button></>}
     {res?.imported && <p className="note" role="status">Imported {res.columns.reduce((n, c) => n + c.added, 0)} entries. See them under Habits.</p>}</section>
 }

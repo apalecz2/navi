@@ -1,0 +1,31 @@
+{
+  "about": "What people type and what it means. Read by the Go and the browser tests, so Telegram and the app always understand the same words. Today is a Tuesday and it is 10:00.",
+  "today": "2026-12-29",
+  "now": "10:00",
+  "cases": [
+    ["Buy milk", {"title": "Buy milk"}],
+    ["Call mum tomorrow 5pm !2", {"title": "Call mum", "due_on": "2026-12-30", "due_time": "17:00", "priority": 2}],
+    ["call the bank tomorrow 2pm", {"title": "call the bank", "due_on": "2026-12-30", "due_time": "14:00"}],
+    ["Remind me to call the bank tomorrow at 2", {"title": "call the bank", "due_on": "2026-12-30", "due_time": "14:00"}],
+    ["Submit report by friday #work 90m", {"title": "Submit report", "due_on": "2027-01-01", "within": "work", "estimate_minutes": 90}],
+    ["Tidy desk today", {"title": "Tidy desk", "due_on": "2026-12-29", "focus_on": "2026-12-29"}],
+    ["Wash up tonight", {"title": "Wash up", "due_on": "2026-12-29", "focus_on": "2026-12-29", "due_time": "20:00"}],
+    ["Film tonight 9:30pm", {"title": "Film", "due_on": "2026-12-29", "focus_on": "2026-12-29", "due_time": "21:30"}],
+    ["Gym bag at 7:30", {"title": "Gym bag", "due_on": "2026-12-29", "focus_on": "2026-12-29", "due_time": "07:30"}],
+    ["Stand up at 11", {"title": "Stand up", "due_on": "2026-12-29", "focus_on": "2026-12-29", "due_time": "11:00"}],
+    ["Take the pizza out in 20 minutes", {"title": "Take the pizza out", "due_on": "2026-12-29", "focus_on": "2026-12-29", "due_time": "10:20"}],
+    ["Check the build in 2 hours", {"title": "Check the build", "due_on": "2026-12-29", "focus_on": "2026-12-29", "due_time": "12:00"}],
+    ["Check the oven in 15h", {"title": "Check the oven", "due_on": "2026-12-30", "due_time": "01:00"}],
+    ["Renew passport in 2 weeks", {"title": "Renew passport", "due_on": "2027-01-12"}],
+    ["Watch tuesday", {"title": "Watch", "due_on": "2027-01-05"}],
+    ["Dentist jan 5 2pm", {"title": "Dentist", "due_on": "2027-01-05", "due_time": "14:00"}],
+    ["Pay rent on the 1st of march", {"title": "Pay rent", "due_on": "2027-03-01"}],
+    ["Party December 31st", {"title": "Party", "due_on": "2026-12-31"}],
+    ["Read 1984", {"title": "Read 1984"}],
+    ["Monitor the build", {"title": "Monitor the build"}],
+    ["Meet Sunil", {"title": "Meet Sunil"}],
+    ["Look at 5 flats", {"title": "Look at 5 flats"}],
+    ["Ask Jan 40 questions", {"title": "Ask Jan 40 questions"}],
+    ["File taxes 2027-04-30", {"title": "File taxes", "due_on": "2027-04-30"}]
+  ]
+}

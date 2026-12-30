@@ -1,24 +1,36 @@
-import { addDays, dow, hhmm } from './lib'
+import { addDays, dow, hhmm, mins } from './lib'
 
 export type Captured = { title: string; due_on?: string; due_time?: string; focus_on?: string; priority?: number; estimate_minutes?: number; within?: string }
 
 const days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
+const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+const month = '(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|tember|ember|ober)?'
+const monthDay = new RegExp(` (?:by |on |due )?${month} (\\d{1,2})(?:st|nd|rd|th)?(?= )`, 'i')
+const dayMonth = new RegExp(` (?:by |on |due )?(?:the )?(\\d{1,2})(?:st|nd|rd|th)? (?:of )?${month}(?= )`, 'i')
 
 /**
  * Reads what a person types into the add box: "Call mum tomorrow 5pm !2 30m #work".
- * Only words it is sure about are taken out; the rest is the title.
+ * Only words it is sure about are taken out; the rest is the title. now is HH:MM.
+ * It has a twin in internal/domain/capture.go; the tests hold both to the same answers.
  */
-export function capture(text: string, today: string): Captured {
+export function capture(text: string, today: string, now?: string): Captured {
   const out: Captured = { title: '' }
-  let t = ` ${text.trim()} `
+  let t = ` ${text.trim().replace(/\s+/g, ' ')} `
   const take = (re: RegExp, fn: (m: RegExpMatchArray) => boolean | void) => {
     const m = t.match(re)
-    if (m && fn(m) !== false) t = t.replace(m[0], ' ')
+    if (m && fn(m) !== false) t = t.replace(m[0], ' ').replace(/\s+/g, ' ')
   }
+  take(/^ (?:please )?remind me (?:to |about )?/i, () => {})
   take(/ !([123])(?= )/, (m) => { out.priority = +m[1] })
   take(/ #([\p{L}\d_-]+)(?= )/u, (m) => { out.within = m[1].toLowerCase().replace(/_/g, ' ') })
+  if (now) take(/ in (\d{1,3}) ?(minutes|minute|mins|min|m|hours|hour|hrs|hr|h)(?= )/i, (m) => {
+    const n = +m[1] * (m[2][0].toLowerCase() === 'h' ? 60 : 1) + mins(now)
+    out.due_on = addDays(today, Math.floor(n / 1440))
+    out.due_time = hhmm(n % 1440)
+    if (n < 1440) out.focus_on = today
+  })
   take(/ (\d+(?:\.\d)?)(h|hr|m|min)(?= )/i, (m) => { out.estimate_minutes = Math.round(+m[1] * (m[2][0].toLowerCase() === 'h' ? 60 : 1)) })
-  take(/ (?:by |on |due )?(today|tonight|tomorrow|tmr)(?= )/i, (m) => {
+  if (!out.due_on) take(/ (?:by |on |due )?(today|tonight|tomorrow|tmr)(?= )/i, (m) => {
     const tomorrow = m[1].toLowerCase().startsWith('tom') || m[1].toLowerCase() === 'tmr'
     if (tomorrow) out.due_on = addDays(today, 1)
     else out.due_on = out.focus_on = today
@@ -30,17 +42,33 @@ export function capture(text: string, today: string): Captured {
       out.due_on = addDays(today, n)
     })
   }
-  if (!out.due_on) take(/ (?:by |on |due )?(\d{4}-\d{2}-\d{2})(?= )/, (m) => { out.due_on = m[1] })
+  if (!out.due_on) take(/ (?:by |on |due )?(\d{4}-\d{2}-\d{2})(?= )/i, (m) => { if (isNaN(Date.parse(m[1] + 'T00:00Z'))) return false; out.due_on = m[1] })
+  const onDate = (name: string, d: string) => {
+    const at = (y: number) => `${y}-${String(months.indexOf(name.slice(0, 3).toLowerCase()) + 1).padStart(2, '0')}-${d.padStart(2, '0')}`
+    const year = +today.slice(0, 4)
+    const want = at(year) < today ? at(year + 1) : at(year)
+    const real = new Date(want + 'T00:00Z')
+    if (isNaN(+real) || real.toISOString().slice(0, 10) !== want) return false
+    out.due_on = want
+  }
+  if (!out.due_on) take(monthDay, (m) => onDate(m[1], m[2]))
+  if (!out.due_on) take(dayMonth, (m) => onDate(m[2], m[1]))
   if (!out.due_on) take(/ in (\d{1,3}) (day|week)s?(?= )/i, (m) => { out.due_on = addDays(today, +m[1] * (m[2].toLowerCase() === 'week' ? 7 : 1)) })
-  take(/ (?:at )?(\d{1,2})(?::(\d{2}))? ?(am|pm)(?= )/i, (m) => {
+  let timed = !!out.due_time && out.due_time !== '20:00'
+  if (!timed) take(/ (?:at )?(\d{1,2})(?::(\d{2}))? ?(am|pm)(?= )/i, (m) => {
     const h = (+m[1] % 12) + (m[3].toLowerCase() === 'pm' ? 12 : 0)
     if (+m[1] > 12 || +(m[2] ?? 0) > 59) return false
     out.due_time = hhmm(h * 60 + +(m[2] ?? 0))
+    timed = true
   })
-  if (!out.due_time || out.due_time === '20:00') {
-    take(/ (?:at )?([01]?\d|2[0-3]):([0-5]\d)(?= )/, (m) => { out.due_time = hhmm(+m[1] * 60 + +m[2]) })
-  }
+  if (!timed) take(/ (?:at )?([01]?\d|2[0-3]):([0-5]\d)(?= )/, (m) => { out.due_time = hhmm(+m[1] * 60 + +m[2]); timed = true })
+  // "at 2" is the afternoon and "at 9" the morning, as people mean it.
+  if (!timed) take(/ at (\d{1,2}) $/i, (m) => {
+    const h = +m[1]
+    if (h < 1 || h > 23) return false
+    out.due_time = hhmm((h < 7 ? h + 12 : h) * 60)
+  })
   if (out.due_time && !out.due_on) out.due_on = out.focus_on = today
-  out.title = t.replace(/\s+/g, ' ').trim()
+  out.title = t.trim()
   return out
 }

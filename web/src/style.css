@@ -94,7 +94,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 1
 .menu { position: fixed; inset: auto; margin: 0; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); color: var(--ink); box-shadow: var(--lift); padding: 5px; min-width: 210px; max-height: 70vh; overflow: auto; }
 .menu button { display: flex; gap: 9px; align-items: center; width: 100%; border: 0; background: none; text-align: left; padding: 8px 10px; border-radius: 7px; font-size: 14px; }
 .menu button span { flex: 1; } .menu button:hover, .menu button:focus-visible { background: var(--sunk); outline: 0; } .menu .danger { color: var(--bad); }
-.tip { position: fixed; translate: -50% calc(-100% - 7px); background: var(--main); color: var(--on-main); border-radius: 7px; padding: 5px 9px; font-size: 12.5px; pointer-events: none; z-index: 60; max-width: 260px; text-align: center; }
+.tip { position: fixed; inset: auto; margin: 0; border: 0; overflow: visible; translate: -50% calc(-100% - 7px); background: var(--main); color: var(--on-main); border-radius: 7px; padding: 5px 9px; font-size: 12.5px; pointer-events: none; z-index: 60; max-width: 260px; text-align: center; }
 dialog { border: 0; padding: 0; border-radius: 16px; background: var(--surface); color: inherit; box-shadow: var(--lift); width: min(480px, calc(100vw - 24px)); max-height: min(86dvh, 780px); margin: 9vh auto auto; }
 dialog::backdrop { background: #0f121659; }
 .dialog { outline: 0; padding: 18px 20px 20px; } .dialog > header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; } .dialog h2 { margin: 0; font-size: 18px; }
@@ -215,3 +215,6 @@ textarea.title, h2.title { font-size: 21px; font-weight: 600; letter-spacing: -.
 
 small.cue { display: block; color: var(--ink2); } .stepedit .cue { grid-column: 2 / -1; font-size: 13px; }
 .hold { width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--line2); background: none; color: var(--ink); display: grid; place-items: center; flex: none; padding: 0; font-weight: 600; font-variant-numeric: tabular-nums; } .hold.on { background: var(--main); color: var(--on-main); border-color: var(--main); }
+.tip.below { translate: -50% 7px; }
+.kids { display: grid; gap: 4px; min-width: 0; } .container.sized { height: 100%; grid-template-rows: auto auto minmax(0, 1fr); } .sized .kids { overflow-y: auto; align-content: start; min-height: 0; }
+.chip.update { background: var(--note); border-color: transparent; } .broke { display: grid; gap: 12px; justify-items: start; } .panel .broke { padding: 0 20px; } .broke h2 { margin: 0; font-size: 19px; }

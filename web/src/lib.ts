@@ -46,8 +46,10 @@ export const monthShort = day({ month: 'short' })
 export const weekday = day({ weekday: 'short' })
 export const weekdayLetter = day({ weekday: 'narrow' })
 
-const clockFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' })
-export const clock = (t: string) => clockFmt.format(new Date(`2000-01-01T${t.slice(-5)}Z`)).replace(':00 ', ' ')
+/** A time of day the way it is shown everywhere, here and in messages: 8:00am. */
+export const clock = (t: string) => { const [h, m] = t.slice(-5).split(':'); return `${+h % 12 || 12}:${m}${+h < 12 ? 'am' : 'pm'}` }
+/** The same without the minutes when there are none, for tight places: 8am. */
+export const clockShort = (t: string) => clock(t).replace(':00', '')
 
 export function relDay(d: string, today: string): string {
   const n = daysBetween(today, d)
@@ -65,6 +67,9 @@ export function dur(m: number): string {
   return m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m / 60}h`
 }
 export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`
+
+/** The owner's clock right now, as a date and a time. */
+export const nowIn = (tz: string) => { const w = wall(Date.now(), tz); return [w.slice(0, 10), w.slice(11)] as const }
 
 /** The workspace day an instant belongs to: 1 am still counts as last night. */
 export const logicalDay = (utc: string, s: State) => wall(Date.parse(utc) - s.settings.day_start_hour * 36e5, s.tz).slice(0, 10)

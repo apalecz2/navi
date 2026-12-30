@@ -65,7 +65,7 @@ export function StepsEditor({ steps, set, units }: { steps: Step[]; set: (s: Ste
           {x.title && <input className="cue" value={x.note} placeholder="Cue, such as form or sides" aria-label={`Step ${i + 1} cue`} onChange={(e) => put(i, { note: e.target.value })} />}
         </div>
       ))}
-      <Button small onClick={() => set([...steps, { id: '', title: '', kind: steps.at(-1)?.kind ?? 'check', sets: steps.at(-1)?.sets ?? 1, reps: steps.at(-1)?.reps ?? null, weight_kg: null, seconds: null, note: '' }])}><Plus size={14} />Add a step</Button>
+      <Button tip="Add another step to this routine" small onClick={() => set([...steps, { id: '', title: '', kind: steps.at(-1)?.kind ?? 'check', sets: steps.at(-1)?.sets ?? 1, reps: steps.at(-1)?.reps ?? null, weight_kg: null, seconds: null, note: '' }])}><Plus size={14} />Add a step</Button>
     </div>
   )
 }
@@ -154,7 +154,7 @@ export function AddDialog() {
         {type === 'tracker' && <div className="three"><Field label="Unit"><input value={t.unit} placeholder="kg" onChange={(e) => setT({ ...t, unit: e.target.value })} /></Field><Field label="Target"><input type="number" step="any" value={t.target} onChange={(e) => setT({ ...t, target: e.target.value })} /></Field><Field label="Better is"><select value={t.direction} onChange={(e) => setT({ ...t, direction: e.target.value })}><option value="up">Higher</option><option value="down">Lower</option></select></Field></div>}
         {(type === 'area' || type === 'project') && <Swatches value={color} set={setColor} />}
         <Field label="In"><select value={parent} onChange={(e) => setParent(e.target.value)}><option value="">{type === 'task' ? 'Inbox' : 'Top of the map'}</option>{spots.map(({ o, label }) => <option key={o.id} value={o.id}>{label}</option>)}</select></Field>
-        <footer><span className="grow" /><Button kind="main" type="submit" disabled={busy}>Add {typeName[type].toLowerCase()}</Button></footer>
+        <footer><span className="grow" /><Button tip={`Save this ${typeName[type].toLowerCase()} (Enter)`} kind="main" type="submit" disabled={busy}>Add {typeName[type].toLowerCase()}</Button></footer>
       </form>
     </Dialog>
   )

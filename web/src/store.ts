@@ -32,9 +32,9 @@ async function raw(method: string, path: string, body?: unknown): Promise<{ data
 type Tick = { key: string; path: string; body: any; item?: string; date?: string; status?: DayStatus; task?: string; at: number }
 export type Toast = { id: number; text: string; undo?: boolean; bad?: boolean }
 
-type Store = { state: State | null; error: string; offline: boolean; queue: Tick[]; toasts: Toast[]; version: number }
+type Store = { state: State | null; error: string; offline: boolean; queue: Tick[]; toasts: Toast[]; version: number; stale: boolean }
 const QUEUE = 'navi.queue'
-let store: Store = { state: null, error: '', offline: false, queue: JSON.parse(localStorage.getItem(QUEUE) ?? '[]'), toasts: [], version: 0 }
+let store: Store = { state: null, error: '', offline: false, queue: JSON.parse(localStorage.getItem(QUEUE) ?? '[]'), toasts: [], version: 0, stale: false }
 const subs = new Set<() => void>()
 function set(p: Partial<Store>) {
   store = { ...store, ...p, version: store.version + 1 }
@@ -180,12 +180,16 @@ export async function undo(redo = false) {
   } catch (e: any) { toast(e.message, { bad: !(e instanceof ApiError) }) }
 }
 
+let build: string | undefined // of the app this page came from
 export function start() {
   void refresh().then(flush)
+  raw('GET', '/rev').then(({ data }) => { build ??= data.build }, () => {})
   const poll = async () => {
     if (document.hidden) return
     try {
       const { data } = await raw('GET', '/rev')
+      build ??= data.build
+      if (data.build && data.build !== build && !store.stale) set({ stale: true })
       if (store.offline || data.rev !== store.state?.rev || data.today !== store.state?.today) await refresh()
       void flush()
     } catch (e) {

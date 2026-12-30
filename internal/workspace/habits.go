@@ -608,16 +608,17 @@ var dayNames = map[string]string{"MO": "Mon", "TU": "Tue", "WE": "Wed", "TH": "T
 func DescribeSchedule(s schedule.Schedule) string {
 	at := ""
 	if s.Kind == schedule.KindFixed && s.At != nil {
-		at = " at " + *s.At
+		at = " at " + domain.Spoken(*s.At)
 	} else if len(s.Window) == 2 {
-		at = " between " + s.Window[0] + " and " + s.Window[1]
+		at = " between " + domain.Spoken(s.Window[0]) + " and " + domain.Spoken(s.Window[1])
 	}
 	switch s.Kind {
 	case schedule.KindOneOff:
 		if s.At == nil {
 			return "Once"
 		}
-		return "Once, " + strings.Replace(*s.At, "T", " at ", 1)
+		day, hm, _ := strings.Cut(*s.At, "T")
+		return "Once, " + day + " at " + domain.Spoken(hm)
 	case schedule.KindFuzzy:
 		if s.Count == nil || s.Period == nil {
 			return "Now and then"

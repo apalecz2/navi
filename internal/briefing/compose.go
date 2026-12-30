@@ -44,7 +44,7 @@ type itemView struct {
 }
 
 type occView struct {
-	Time   string // local HH:MM
+	Time   string // local, as people read it: 8:00am
 	Title  string
 	Silent bool
 	Done   bool
@@ -76,7 +76,7 @@ func (b *Briefing) buildContext(ctx context.Context, local time.Time) (Context, 
 	}
 	for _, o := range occs {
 		blob.Occs = append(blob.Occs, occView{
-			Time:   o.StartsAt.In(local.Location()).Format("15:04"),
+			Time:   o.StartsAt.In(local.Location()).Format(domain.SpokenClock),
 			Title:  o.ItemTitle,
 			Silent: silentItem[o.ItemID],
 			Done:   o.ResolvedAt != nil,

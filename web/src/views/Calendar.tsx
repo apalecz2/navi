@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { addDays, clock, daysBetween, dur, hhmm, index, mins, monthDay, monthYear, paint, range, relDay, toUTC, wall, weekday, weekOf, within } from '../lib'
+import { addDays, clock, clockShort, daysBetween, dur, hhmm, index, mins, monthDay, monthYear, paint, range, relDay, toUTC, wall, weekday, weekOf, within } from '../lib'
 import { entryName, isOpen, TypeIcon } from '../parts'
 import { open, setQ, useLoc } from '../router'
 import { act, toast, useQuery, useRange, useS } from '../store'
@@ -91,14 +91,14 @@ function Grid({ days, events, actual }: { days: string[]; events: Instance[]; ac
         <span />
         {days.map((d) => (
           <div key={d} className={d === now.slice(0, 10) ? 'now' : ''}>
-            <button type="button" className="plain" onClick={() => setQ({ at: d, cal: 'day' })}><small>{weekday(d)}</small> <b>{+d.slice(8)}</b></button>
+            <button type="button" className="plain" data-tip="Show just this day" onClick={() => setQ({ at: d, cal: 'day' })}><small>{weekday(d)}</small> <b>{+d.slice(8)}</b></button>
             {events.filter((e) => e.all_day && e.date! <= d && e.end_date! >= d).map((e) => <button key={e.event_id} type="button" className="allday" style={{ '--c': color(s, e) } as any} onClick={() => setQ({ ev: e.event_id, orig: e.original_start })}>{e.title}</button>)}
             {s.tasks.filter((t) => t.due_on === d && isOpen(t)).slice(0, 3).map((t) => <button key={t.id} type="button" className="allday due" onClick={() => open(t.id)}><TypeIcon type="task" size={12} />{t.title}</button>)}
           </div>
         ))}
       </div>
       <div className="calbody" style={{ height: 24 * HOUR }}>
-        <div className="hours" aria-hidden>{Array.from({ length: 23 }, (_, i) => <span key={i} style={{ top: (i + 1) * HOUR }}>{clock(hhmm((i + 1) * 60))}</span>)}</div>
+        <div className="hours" aria-hidden>{Array.from({ length: 23 }, (_, i) => <span key={i} style={{ top: (i + 1) * HOUR }}>{clockShort(hhmm((i + 1) * 60))}</span>)}</div>
         <div className="daycols" onPointerMove={move} onPointerUp={drop} onPointerCancel={() => setDrag(null)}
           onPointerDown={(e) => { if (e.button || e.pointerType === 'touch' || drag) return; const p = at(e); const m = Math.floor(p.m / 30) * 30; e.currentTarget.setPointerCapture(e.pointerId); setDrag({ kind: 'new', day: p.day, a: m, b: m + 30, grab: m, moved: false }) }}
           onClick={(e) => { if ((e.nativeEvent as PointerEvent).pointerType === 'touch' && e.target instanceof Element && !e.target.closest('button')) { const p = at(e); const m = Math.floor(p.m / 30) * 30; setQ({ ev: 'new', at: `${p.day}T${hhmm(m)}`, to: stamp(p.day, m + 60) }) } }}
@@ -155,8 +155,8 @@ export function CalendarPage() {
       <header className="pagehead"><div><h1>{mode === 'day' ? `${weekday(at)}, ${monthDay(at)}` : monthYear(mode === 'month' ? at : addDays(start, 3))}</h1></div>
         <div className="daynav">
           <Segments label="Show" value={mode} set={(v) => setQ({ cal: v })} options={[['day', 'Day'], ['week', 'Week'], ['month', 'Month']]} />
-          <Icon label="Before" onClick={() => shift(-1)}><ChevronLeft size={18} /></Icon><Button small onClick={() => setQ({ at: null })}>Today</Button><Icon label="After" onClick={() => shift(1)}><ChevronRight size={18} /></Icon>
-          <Button kind="main" onClick={() => setQ({ ev: 'new', ...(mode === 'day' ? { at } : {}) })}><Plus size={16} />Event</Button>
+          <Icon label="Earlier" onClick={() => shift(-1)}><ChevronLeft size={18} /></Icon><Button tip="Go back to today" small onClick={() => setQ({ at: null })}>Today</Button><Icon label="Later" onClick={() => shift(1)}><ChevronRight size={18} /></Icon>
+          <Button tip="Add an event" kind="main" onClick={() => setQ({ ev: 'new', ...(mode === 'day' ? { at } : {}) })}><Plus size={16} />Event</Button>
         </div></header>
       <Conflicts />
       <div className="calwrap">
@@ -173,7 +173,7 @@ export function CalendarPage() {
 }
 const TrayTask = ({ t }: { t: Task }) => (
   <div className="tray-task" draggable onDragStart={(e) => { e.dataTransfer.setData('navi/task', t.id); e.dataTransfer.effectAllowed = 'move' }}>
-    <button type="button" className="plain" onClick={() => open(t.id)}>{t.title}<small>{dur(t.estimate_minutes || 60)}</small></button></div>
+    <button type="button" className="plain" data-tip="Open details" onClick={() => open(t.id)}>{t.title}<small>{dur(t.estimate_minutes || 60)}</small></button></div>
 )
 
 function Month({ start, month, events }: { start: string; month: string; events: Instance[] }) {
@@ -185,8 +185,8 @@ function Month({ start, month, events }: { start: string; month: string; events:
       {range(start, 7).map((d) => <span key={d} className="mh">{weekday(d)}</span>)}
       {days.map((d) => { const es = on(d); return (
         <div key={d} className={(d.slice(0, 7) !== month ? 'out ' : '') + (d === s.today ? 'now' : '')}>
-          <button type="button" className="plain dnum" aria-label={monthDay(d)} onClick={() => setQ({ at: d, cal: 'day' })}>{+d.slice(8)}</button>
-          {es.slice(0, es.length > 4 ? 3 : 4).map((e) => <button key={e.event_id + e.original_start} type="button" className={'mev' + (e.all_day ? ' all' : '')} style={{ '--c': color(s, e) } as any} onClick={() => setQ({ ev: e.event_id, orig: e.original_start })}>{!e.all_day && <small>{clock(wall(e.starts_at, s.tz)).replace(/ ?([ap])\.?m\.?/i, '$1')}</small>}{e.title}</button>)}
+          <button type="button" className="plain dnum" data-tip="Show just this day" aria-label={monthDay(d)} onClick={() => setQ({ at: d, cal: 'day' })}>{+d.slice(8)}</button>
+          {es.slice(0, es.length > 4 ? 3 : 4).map((e) => <button key={e.event_id + e.original_start} type="button" className={'mev' + (e.all_day ? ' all' : '')} style={{ '--c': color(s, e) } as any} onClick={() => setQ({ ev: e.event_id, orig: e.original_start })}>{!e.all_day && <small>{clockShort(wall(e.starts_at, s.tz))}</small>}{e.title}</button>)}
           {es.length > 4 && <button type="button" className="more" onClick={() => setQ({ at: d, cal: 'day' })}>{es.length - 3} more</button>}
         </div>) })}
     </div>
@@ -293,7 +293,7 @@ function EventForm({ id, orig, data, close, at, to, task }: { id: string; orig: 
           {data?.rrule && orig && !ro && <Segments label="Apply to" value={scope} set={setScope} options={[['one', 'This one'], ['all', 'Every repeat']]} />}
         </fieldset>
         {linked && <p className="picked"><TypeIcon type="task" />Time set aside for {linked.title}</p>}
-        {!ro && <footer>{data && <Button kind="danger" onClick={remove}><Trash2 size={15} />Delete{data.rrule ? (scope === 'one' ? ' this one' : ' all') : ''}</Button>}<span className="grow" /><Button kind="main" type="submit">{data ? 'Save' : 'Add event'}</Button></footer>}
+        {!ro && <footer>{data && <Button tip="Delete it here and in Apple Calendar" kind="danger" onClick={remove}><Trash2 size={15} />Delete{data.rrule ? (scope === 'one' ? ' this one' : ' all') : ''}</Button>}<span className="grow" /><Button tip="Save this event (Enter)" kind="main" type="submit">{data ? 'Save' : 'Add event'}</Button></footer>}
       </form>
     </Dialog>
   )

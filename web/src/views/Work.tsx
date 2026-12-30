@@ -120,11 +120,11 @@ export function GoalList({ scope }: { scope: string | null }) {
   const ids = within(index(s.objects), scope)
   const gs = s.goals.filter((g) => !ids || ids.has(g.id))
   if (!gs.length) return <p className="dim">No goals in here yet.</p>
-  return <div className="goals nodrag">{gs.map((g) => <article key={g.id}><button type="button" className="plain" onClick={() => open(g.id)}><b>{g.title}</b></button><GoalBar g={g} s={s} /></article>)}</div>
+  return <div className="goals nodrag">{gs.map((g) => <article key={g.id}><button type="button" className="plain" data-tip="Open details" onClick={() => open(g.id)}><b>{g.title}</b></button><GoalBar g={g} s={s} /></article>)}</div>
 }
 export function GoalsPage() {
   const { q } = useLoc()
-  return <div className="page"><header className="pagehead"><div><h1>Goals</h1></div><div className="daynav"><ScopePicker /><Button kind="main" onClick={() => setQ({ add: 'goal' })}><Plus size={16} />Goal</Button></div></header><GoalList scope={q.get('scope')} /></div>
+  return <div className="page"><header className="pagehead"><div><h1>Goals</h1></div><div className="daynav"><ScopePicker /><Button tip="Add a goal" kind="main" onClick={() => setQ({ add: 'goal' })}><Plus size={16} />Goal</Button></div></header><GoalList scope={q.get('scope')} /></div>
 }
 export function GoalHistory({ g }: { g: Goal }) {
   const { data } = useQuery<Goal[]>(`/goals/${g.id}/history`)
@@ -178,7 +178,7 @@ function Reflect({ date }: { date: string }) {
     const n = await act<Note>('POST', `/journal/${date}`)
     if (n && (await act('PUT', `/notes/${n.id}`, { body: [n.body, `**Next week:** ${v.trim()}`].filter(Boolean).join('\n\n'), base: n.body }, { done: 'Saved to the journal' }))) setV('')
   }
-  return <section><h2>One thing to change</h2><textarea rows={2} aria-label="One thing to change" placeholder="Smaller, earlier, or not at all?" value={v} onChange={(e) => setV(e.target.value)} /><Button small disabled={!v.trim()} onClick={save}>Save to journal</Button></section>
+  return <section><h2>One thing to change</h2><textarea rows={2} aria-label="One thing to change" placeholder="Smaller, earlier, or not at all?" value={v} onChange={(e) => setV(e.target.value)} /><Button tip="Keep this in today's journal" small disabled={!v.trim()} onClick={save}>Save to journal</Button></section>
 }
 
 // --- list --------------------------------------------------------------------
@@ -196,6 +196,6 @@ export function ListView({ scope }: { scope: string | null }) {
   return <ul className="outline nodrag">{rows.slice(0, 500).map(({ id, depth }) => { const o = ix.by.get(id)!; const has = ix.kids.has(id); const t = s.tasks.find((x) => x.id === id); return (
     <li key={id} style={{ paddingLeft: depth * 18 }}>
       {has ? <Icon label={shut.has(id) ? 'Expand' : 'Collapse'} onClick={() => { const n = new Set(shut); n.has(id) ? n.delete(id) : n.add(id); setShut(n) }}><ChevronRight size={14} className={shut.has(id) ? '' : 'down'} /></Icon> : <span className="nub" />}
-      <button type="button" className="plain" onClick={() => openObject(o)}><i style={{ color: colorOf(ix, id) }}><TypeIcon type={o.type} /></i>{o.title} <small>{t?.due_on ? relDay(t.due_on, s.today) : has ? '' : typeName[o.type]}</small></button>
+      <button type="button" className="plain" data-tip="Open details" onClick={() => openObject(o)}><i style={{ color: colorOf(ix, id) }}><TypeIcon type={o.type} /></i>{o.title} <small>{t?.due_on ? relDay(t.due_on, s.today) : has ? '' : typeName[o.type]}</small></button>
     </li>) })}</ul>
 }

@@ -184,11 +184,11 @@ func (f *fixture) say(t *testing.T, tool, args string) string {
 func TestRepliesUseTheUsersClock(t *testing.T) {
 	f := newFixture(t)
 	reply := f.say(t, "create_item", `{"title":"pill","schedule":{"kind":"fixed","rrule":"FREQ=DAILY","at":"09:00"}}`)
-	if strings.Count(reply, ", 09:00") != 3 || strings.Contains(reply, "Z") {
-		t.Errorf("reply %q, want three times at 09:00 local", reply)
+	if strings.Count(reply, ", 9:00am") != 3 || strings.Contains(reply, "Z") {
+		t.Errorf("reply %q, want three times at 9:00am local", reply)
 	}
 	reply = f.say(t, "pause", `{"scope":"global","until":"2099-12-28"}`)
-	if !strings.Contains(reply, "Mon 28 Dec, 00:00") {
+	if !strings.Contains(reply, "Mon 28 Dec, 12:00am") {
 		t.Errorf("reply %q, want the local date", reply)
 	}
 }

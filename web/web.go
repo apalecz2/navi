@@ -3,7 +3,9 @@
 package web
 
 import (
+	"crypto/sha256"
 	"embed"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"path"
@@ -26,6 +28,16 @@ func New() *App {
 func (a *App) Built() bool {
 	_, err := fs.Stat(a.files, "index.html")
 	return err == nil
+}
+
+// Build names this build of the program, so an open page can tell that a newer
+// one is being served.
+func (a *App) Build() string {
+	b, err := fs.ReadFile(a.files, "index.html")
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(b))[:12]
 }
 
 // Mount serves the app on every path nothing else claims, so a page can be

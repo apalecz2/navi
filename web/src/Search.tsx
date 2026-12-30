@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { capture } from './capture'
-import { index } from './lib'
+import { index, nowIn } from './lib'
 import { openObject, startTimer, TypeIcon, typeName } from './parts'
 import { go, setQ, useLoc } from './router'
 import { act, call, undo, useS } from './store'
@@ -35,7 +35,7 @@ export function Search() {
     ? hits.filter((h) => h.type !== 'view' && h.type !== 'text' && h.type !== 'shape').map((h) => ({ key: h.id, icon: <TypeIcon type={h.type} />, text: h.title, sub: h.path, run: () => act('POST', '/objects', { type: 'shortcut', title: h.title, target_id: h.id, place: { parent_id: path.startsWith('/map/') ? path.slice(5) : null } }) }))
     : [
       ...hits.map((h) => ({ key: h.id, icon: <TypeIcon type={h.type} />, text: h.title, sub: [typeName[h.type], h.path, h.text].filter(Boolean).join(' · '), run: () => { const o = ix.by.get(h.id); if (o) openObject(o) } })),
-      ...(w ? [{ key: 'add', text: `Add task: ${capture(v, s.today).title || v}`, run: () => { const { title, within: _w, ...task } = capture(v, s.today); return act('POST', '/objects', { type: 'task', title: title || v, task, place: {} }, { done: 'Added to the Inbox' }) } }, { key: 'timer', text: `Start a timer: ${v}`, run: () => startTimer({ note: v }) }] : []),
+      ...(w ? [{ key: 'add', text: `Add task: ${capture(v, ...nowIn(s.tz)).title || v}`, run: () => { const { title, within: _w, ...task } = capture(v, ...nowIn(s.tz)); return act('POST', '/objects', { type: 'task', title: title || v, task, place: {} }, { done: 'Added to the Inbox' }) } }, { key: 'timer', text: `Start a timer: ${v}`, run: () => startTimer({ note: v }) }] : []),
       ...pages.filter(([n]) => !w || n.toLowerCase().includes(w)).map(([n, to]) => ({ key: to, text: n, sub: 'Go to', run: () => { const [p, h] = to.split('#'); go(p); if (h) setTimeout(() => document.getElementById(h)?.scrollIntoView(), 60) } })),
       ...(!w || 'undo'.includes(w) ? [{ key: 'undo', text: 'Undo the last change', run: () => undo() }] : []),
     ]

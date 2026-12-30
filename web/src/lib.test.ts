@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'vitest'
 import { capture } from './capture'
 import { addDays, dur, index, logicalDay, pathOf, toUTC, wall, weekOf, within } from './lib'
@@ -34,18 +35,6 @@ test('tree', () => {
 })
 
 describe('capture', () => {
-  const today = '2026-12-29' // a Tuesday
-  test.each([
-    ['Buy milk', { title: 'Buy milk' }],
-    ['Call mum tomorrow 5pm !2', { title: 'Call mum', due_on: '2026-12-30', due_time: '17:00', priority: 2 }],
-    ['Submit report by friday #work 90m', { title: 'Submit report', due_on: '2027-01-01', within: 'work', estimate_minutes: 90 }],
-    ['Tidy desk today', { title: 'Tidy desk', due_on: today, focus_on: today }],
-    ['Gym bag at 7:30', { title: 'Gym bag', due_on: today, focus_on: today, due_time: '07:30' }],
-    ['Renew passport in 2 weeks', { title: 'Renew passport', due_on: '2027-01-12' }],
-    ['Watch tuesday', { title: 'Watch', due_on: '2027-01-05' }],
-    ['Read 1984', { title: 'Read 1984' }],
-    ['Monitor the build', { title: 'Monitor the build' }],
-    ['Meet Sunil', { title: 'Meet Sunil' }],
-    ['File taxes 2027-04-30', { title: 'File taxes', due_on: '2027-04-30' }],
-  ])('%s', (text, want) => expect(capture(text, today)).toEqual(want))
+  const f = JSON.parse(readFileSync('../internal/domain/testdata/capture.json', 'utf8'))
+  test.each(f.cases as [string, object][])('%s', (text, want) => expect(capture(text, f.today, f.now)).toEqual(want))
 })

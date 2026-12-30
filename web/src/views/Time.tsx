@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { addDays, clock, dur, entryMinutes, index, logicalDay, monthDay, paint, pathOf, plural, range, shortDay, toUTC, wall, weekday, weekOf, within } from '../lib'
+import { addDays, clock, clockShort, dur, entryMinutes, index, logicalDay, monthDay, paint, pathOf, plural, range, shortDay, toUTC, wall, weekday, weekOf, within } from '../lib'
 import { entryName, isOpen, stopTimer, TypeIcon } from '../parts'
 import { setQ, useLoc } from '../router'
 import { act, useQuery, useRange, useS } from '../store'
@@ -42,7 +42,7 @@ export function DayStrip({ date, entries, label }: { date: string; entries: Time
         ))}
         {now > a && now < b && <i className="nowline" style={{ left: pct(now) + '%' }} />}
       </div>
-      {label === undefined ? <div className="strip-axis">{[6, 12, 18].map((h) => <span key={h} style={{ left: ((h - s.settings.day_start_hour) / 24) * 100 + '%' }}>{clock(`${String(h).padStart(2, '0')}:00`)}</span>)}</div>
+      {label === undefined ? <div className="strip-axis">{[6, 12, 18].map((h) => <span key={h} style={{ left: ((h - s.settings.day_start_hour) / 24) * 100 + '%' }}>{clockShort(`${String(h).padStart(2, '0')}:00`)}</span>)}</div>
         : <span className="strip-sum">{logged ? dur(logged) : '–'}</span>}
       {label === undefined && <p className="dim">{logged ? `${dur(logged)} logged` : 'Nothing logged yet'}</p>}
     </div>
@@ -89,13 +89,13 @@ export function TimePage() {
   return (
     <div className="page">
       <header className="pagehead"><div><h1>Time</h1><p>{monthDay(from)} to {monthDay(to)}</p></div>
-        <div className="daynav"><Button kind="main" onClick={() => setQ({ time: 'new' })}><Plus size={16} />Log time</Button><Icon label="Week before" onClick={() => go(-1)}><ChevronLeft size={18} /></Icon><Icon label="Week after" onClick={() => go(1)}><ChevronRight size={18} /></Icon></div></header>
+        <div className="daynav"><Button tip="Add time you already spent" kind="main" onClick={() => setQ({ time: 'new' })}><Plus size={16} />Log time</Button><Icon label="Week before" onClick={() => go(-1)}><ChevronLeft size={18} /></Icon><Icon label="Week after" onClick={() => go(1)}><ChevronRight size={18} /></Icon></div></header>
       <div className="stats">
         <div><small>Logged</small><b>{dur(logged)}</b></div>
         <div><small>Waking hours with no record</small><b>{dur(Math.max(0, awake - waking))}</b></div>
       </div>
       <section><h2>Days</h2>{r ? days.map((d) => <DayStrip key={d} date={d} label={`${weekday(d)} ${+d.slice(8)}`} entries={r.time.filter((e) => logicalDay(e.started_at, s) === d || (e.ended_at && logicalDay(e.ended_at, s) === d))} />) : <div className="skeleton" />}
-        <div className="strip axis-only"><span className="strip-label" /><div className="strip-axis">{[6, 12, 18].map((h) => <span key={h} style={{ left: ((h - s.settings.day_start_hour) / 24) * 100 + '%' }}>{clock(`${String(h).padStart(2, '0')}:00`)}</span>)}</div><span className="strip-sum" /></div>
+        <div className="strip axis-only"><span className="strip-label" /><div className="strip-axis">{[6, 12, 18].map((h) => <span key={h} style={{ left: ((h - s.settings.day_start_hour) / 24) * 100 + '%' }}>{clockShort(`${String(h).padStart(2, '0')}:00`)}</span>)}</div><span className="strip-sum" /></div>
       </section>
       <div className="cols">
         <section className="col"><h2>By category</h2><p className="dim">The line marks the week before, up to the same day.</p><TimeBars from={from} to={to} wide /></section>
@@ -177,7 +177,7 @@ function TimeForm({ cur, a, b, close }: { cur: TimeEntry | null; a: string | nul
         <Field label="Note"><input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></Field>
         <div className="two"><Field label="From"><input type="datetime-local" required value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} /></Field>
           <Field label="To"><input type="datetime-local" required={!cur || !!cur.ended_at} value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })} /></Field></div>
-        <footer>{cur && <Button kind="danger" onClick={async () => { if (await act('DELETE', `/time/${cur.id}`, undefined, { done: 'Deleted' })) close() }}><Trash2 size={15} />Delete</Button>}<span className="grow">{m > 0 ? dur(m) : ''}</span><Button kind="main" type="submit">Save</Button></footer>
+        <footer>{cur && <Button tip="Delete this block of time" kind="danger" onClick={async () => { if (await act('DELETE', `/time/${cur.id}`, undefined, { done: 'Deleted' })) close() }}><Trash2 size={15} />Delete</Button>}<span className="grow">{m > 0 ? dur(m) : ''}</span><Button tip="Save this block (Enter)" kind="main" type="submit">Save</Button></footer>
       </form>
     </Dialog>
   )
@@ -197,7 +197,7 @@ export function TimerDialog() {
         <Field label="Note"><input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></Field>
         {t ? <Field label="Started"><Edit type="datetime-local" value={wall(t.started_at, s.tz)} save={(v) => act('PATCH', `/time/${t.id}`, { started_at: v })} /></Field>
           : <Segments label="Started" value={mode} set={setMode} options={[['now', 'Now'], ['15', '15 min ago'], ['30', '30 min ago'], ['60', '1 hour ago']]} />}
-        <footer>{t && <Button onClick={async () => { await stopTimer(); close() }}>Stop</Button>}<span className="grow" /><Button kind="main" type="submit">{t ? 'Save' : 'Start'}</Button></footer>
+        <footer>{t && <Button tip="Stop the timer and log the time" onClick={async () => { await stopTimer(); close() }}>Stop</Button>}<span className="grow" /><Button tip={t ? 'Save these changes' : 'Start timing now'} kind="main" type="submit">{t ? 'Save' : 'Start'}</Button></footer>
       </form>
     </Dialog>
   )

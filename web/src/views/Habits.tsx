@@ -37,7 +37,7 @@ export function WeekGrid({ scope, from, compact }: { scope: string | null; from:
               const of = isFlexible(h) && h.stats.week_target ? h.stats.week_target : cells.reduce((n, c) => n + c.rows.filter((x) => x.status !== 'skipped').length, 0)
               return (
                 <tr key={h.id} data-row={h.title}>
-                  <th scope="row"><button type="button" className="plain" onClick={() => open(h.id)}>{h.title}</button></th>
+                  <th scope="row"><button type="button" className="plain" data-tip="Open details" onClick={() => open(h.id)}>{h.title}</button></th>
                   {cells.map((c, i) => {
                     const d = days[i]
                     const idle = isFlexible(h) && c.status === 'open'
@@ -74,7 +74,7 @@ export function WeekColumns({ h, days, weeks }: { h: Habit; days: HabitDay[]; we
   const target = isFlexible(h) ? h.stats.week_target : Math.max(...data.map((d) => d.of))
   return (
     <div className="trend">
-      <button type="button" className="plain" onClick={() => open(h.id)}><b>{h.title}</b><small>{h.schedule_text}</small></button>
+      <button type="button" className="plain" data-tip="Open details" onClick={() => open(h.id)}><b>{h.title}</b><small>{h.schedule_text}</small></button>
       <div className="columns" role="img" aria-label={`${h.title} by week: ${data.map((d) => `${d.done} of ${d.of}`).join(', ')}`}>
         {target > 0 && <u style={{ bottom: (target / top) * 100 + '%' }} />}
         {data.map((d) => <span key={d.w} data-tip={`Week of ${monthDay(d.w)}: ${d.done} of ${d.of}`}><i style={{ height: (d.done / top) * 100 + '%', background: colorOf(index(s.objects), h.id) }} /></span>)}

@@ -3,11 +3,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes
 import { SWATCHES } from './lib'
 import type { DayStatus } from './types'
 
-export function Button({ kind = 'plain', small, className = '', ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'plain' | 'main' | 'quiet' | 'danger'; small?: boolean }) {
-  return <button type="button" {...p} className={`btn ${kind} ${small ? 'small' : ''} ${className}`} />
+/** tip says what pressing it does. It is required, so no button goes unexplained. */
+export function Button({ kind = 'plain', small, tip, className = '', ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { tip: string; kind?: 'plain' | 'main' | 'quiet' | 'danger'; small?: boolean }) {
+  return <button type="button" data-tip={tip} {...p} className={`btn ${kind} ${small ? 'small' : ''} ${className}`} />
 }
-export function Icon({ label, children, className = '', ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
-  return <button type="button" aria-label={label} title={label} {...p} className={`icon ${className}`}>{children}</button>
+export function Icon({ label, tip, children, className = '', ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; tip?: string }) {
+  return <button type="button" aria-label={label} data-tip={tip ?? label} {...p} className={`icon ${className}`}>{children}</button>
 }
 export function Field({ label, hint, children, row }: { label: string; hint?: ReactNode; children: ReactNode; row?: boolean }) {
   return <label className={`field ${row ? 'side' : ''}`}><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>
@@ -18,10 +19,10 @@ export function Toggle({ label, hint, on, set }: { label: string; hint?: string;
       <input type="checkbox" role="switch" checked={on} onChange={(e) => set(e.target.checked)} /></label>
   )
 }
-export function Segments<T extends string>({ value, set, options, label }: { value: T; set: (v: T) => void; options: [T, string][]; label: string }) {
+export function Segments<T extends string>({ value, set, options, label }: { value: T; set: (v: T) => void; options: [T, string, string?][]; label: string }) {
   return (
     <div className="segments" role="radiogroup" aria-label={label}>
-      {options.map(([v, l]) => <button key={v} type="button" role="radio" aria-checked={v === value} onClick={() => set(v)}>{l}</button>)}
+      {options.map(([v, l, tip]) => <button key={v} type="button" role="radio" data-tip={tip} aria-checked={v === value} onClick={() => set(v)}>{l}</button>)}
     </div>
   )
 }
@@ -48,7 +49,7 @@ export function Edit({ value, save, area, className = '', ...p }: { value: strin
 export const statusWord: Record<DayStatus, string> = { completed: 'done', skipped: 'skipped', missed: 'missed', open: 'not done' }
 export function Tick({ status, onClick, label, size = 26, color, partial }: { status: DayStatus; onClick?: (e: React.MouseEvent) => void; label: string; size?: number; color?: string; partial?: string }) {
   return (
-    <button type="button" className={`tick ${status} nodrag`} style={{ '--s': size + 'px', '--tick': color } as CSSProperties} aria-pressed={status === 'completed'} aria-label={`${label}, ${statusWord[status]}`} onClick={onClick}>
+    <button type="button" className={`tick ${status} nodrag`} style={{ '--s': size + 'px', '--tick': color } as CSSProperties} aria-pressed={status === 'completed'} aria-label={`${label}, ${statusWord[status]}`} data-tip={status === 'open' ? `Mark ${label} done` : `Clear: ${label} is marked ${statusWord[status]}`} onClick={onClick}>
       {status === 'completed' ? <Check size={size * 0.62} strokeWidth={3} /> : status === 'skipped' ? <Minus size={size * 0.55} strokeWidth={3} /> : partial}
     </button>
   )
@@ -82,7 +83,7 @@ export function Menu({ label, children, items, className = '' }: { label: string
   }
   return (
     <>
-      <button ref={btn} type="button" className={`${className || 'icon'} nodrag`} aria-haspopup="menu" aria-expanded={!!at} aria-label={children && className ? undefined : label} title={label} onClick={toggle}>{children ?? <ChevronDown size={16} />}</button>
+      <button ref={btn} type="button" className={`${className || 'icon'} nodrag`} aria-haspopup="menu" aria-expanded={!!at} aria-label={children && className ? undefined : label} data-tip={label} onClick={toggle}>{children ?? <ChevronDown size={16} />}</button>
       {at && (
         <div ref={list} className="menu" role="menu" aria-label={label} onKeyDown={keys} popover="manual" onClick={(e) => e.stopPropagation()}
           style={{ left: at.x, [at.up ? 'bottom' : 'top']: at.y }}>
@@ -120,21 +121,45 @@ export function Swatches({ value, set }: { value: string | null; set: (v: string
 
 export const Empty = ({ children, action }: { children: ReactNode; action?: ReactNode }) => <div className="empty"><p>{children}</p>{action}</div>
 
-/** One tooltip for every mark: anything with data-tip, by pointer or keyboard. */
+/** What to say about the thing under the pointer: its tip, or its name when that is not already on show. */
+function tipFor(target: EventTarget | null): [HTMLElement, string] | null {
+  const el = (target as Element | null)?.closest?.('[data-tip], button, a[href], [role=radio]') as HTMLElement | null
+  if (!el) return null
+  if (el.dataset.tip) return [el, el.dataset.tip]
+  const label = el.getAttribute('aria-label'), text = el.textContent?.trim() ?? ''
+  if (label && label !== text) return [el, label]
+  const cut = [el, ...el.querySelectorAll<HTMLElement>('*')].some((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).overflowX === 'hidden')
+  return cut && text ? [el, text] : null
+}
+/** One tooltip for everything, by pointer or keyboard. Touch has no hover, so it gets none. */
 export function Tips() {
-  const [tip, setTip] = useState<{ text: string; x: number; y: number } | null>(null)
+  const [tip, setTip] = useState<{ text: string; x: number; y: number; below: boolean } | null>(null)
+  const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
+    let t: ReturnType<typeof setTimeout>, on: HTMLElement | null = null
+    const hide = () => { clearTimeout(t); on = null; setTip(null) }
     const show = (e: Event) => {
-      const el = (e.target as Element | null)?.closest?.('[data-tip]') as HTMLElement | null
-      if (!el) return setTip(null)
-      const r = el.getBoundingClientRect()
-      setTip({ text: el.dataset.tip!, x: Math.max(90, Math.min(innerWidth - 90, r.left + r.width / 2)), y: r.top })
+      if ((e as PointerEvent).pointerType === 'touch') return
+      const found = tipFor(e.target)
+      if (!found) return hide()
+      const [el, text] = found
+      if (el === on) return
+      if (e.type === 'focusin' && !el.matches(':focus-visible')) return
+      clearTimeout(t)
+      on = el
+      t = setTimeout(() => {
+        if (!el.isConnected) return hide()
+        const r = el.getBoundingClientRect(), below = r.top < 44
+        setTip({ text, x: Math.max(90, Math.min(innerWidth - 90, r.left + r.width / 2)), y: below ? r.bottom : r.top, below })
+      }, el.matches('button, a') ? 350 : 60)
     }
-    const hide = () => setTip(null)
-    addEventListener('pointerover', show); addEventListener('focusin', show); addEventListener('focusout', hide); addEventListener('scroll', hide, true); addEventListener('pointerdown', hide)
-    return () => { removeEventListener('pointerover', show); removeEventListener('focusin', show); removeEventListener('focusout', hide); removeEventListener('scroll', hide, true); removeEventListener('pointerdown', hide) }
+    const all: [string, (e: Event) => void, boolean?][] = [['pointerover', show], ['focusin', show], ['focusout', hide], ['scroll', hide, true], ['pointerdown', hide, true], ['keydown', hide, true]]
+    all.forEach(([k, f, c]) => addEventListener(k, f, c))
+    return () => { clearTimeout(t); all.forEach(([k, f, c]) => removeEventListener(k, f, c)) }
   }, [])
-  return tip && <div className="tip" role="presentation" style={{ left: tip.x, top: tip.y }}>{tip.text}</div>
+  // A popover, so it sits above dialogs too.
+  useLayoutEffect(() => { if (tip) box.current?.showPopover?.() }, [tip])
+  return tip && <div key={tip.text + tip.x} ref={box} popover="manual" className={'tip' + (tip.below ? ' below' : '')} role="presentation" style={{ left: tip.x, top: tip.y }}>{tip.text}</div>
 }
 
 export function useMedia(q: string) {

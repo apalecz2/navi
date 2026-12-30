@@ -24,7 +24,7 @@ test('book, move and repeat events', async ({ page, app }) => {
   await first.click()
   await page.getByLabel('Starts').fill(`${today}T11:00`)
   await page.getByRole('button', { name: 'Save' }).click()
-  await expect(page.locator('.event').filter({ hasText: '11 AM' })).toHaveCount(1)
+  await expect(page.locator('.event').filter({ hasText: '11:00am' })).toHaveCount(1)
   const r = await app.api('GET', `/range?from=${today}&to=${today}`)
   expect(r.events).toHaveLength(1)
 })

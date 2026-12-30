@@ -1,7 +1,7 @@
 import { ArrowDownRight, CalendarDays, CircleDot, Flag, FileText, Folder, Hash, Layers, LayoutGrid, MoreHorizontal, Play, Repeat, Shapes, Square, SquareCheck, Target, Timer, Type } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { capture } from './capture'
-import { wall, clock, colorOf, containers, dur, entryMinutes, index, isContainer, pathOf, plural, relDay, relDayIn } from './lib'
+import { wall, clock, colorOf, containers, dur, entryMinutes, index, isContainer, nowIn, pathOf, plural, relDay, relDayIn } from './lib'
 import { go, open, setQ } from './router'
 import { act, setDay, setTask, taskStatus, useRange, useS, useStore } from './store'
 import type { Habit, HabitDay, Obj, ObjType, State, Step, StepLog, Task } from './types'
@@ -54,13 +54,13 @@ export function HabitRow({ h, date, days, logs, compact, dense }: { h: Habit; da
     <div className={`row habit ${status}`} data-habit={h.title}>
       <Tick status={status} color={colorOf(ix, h.id)} label={h.title} partial={d.rows.length > 1 ? `${d.done}/${d.rows.length}` : undefined}
         onClick={() => { mark(status === 'open' ? 'completed' : 'open') }} />
-      <button type="button" className="grow plain" onClick={() => open(h.id)}>
+      <button type="button" className="grow plain" data-tip="Open details" onClick={() => open(h.id)}>
         <b>{h.title}</b>
         {!compact && (at || note) && <small>{[at, note].filter(Boolean).join(' · ')}</small>}
       </button>
       {h.steps.length > 0 && !compact && (strength
-        ? <button type="button" className="chip" onClick={() => go(`/workout/${h.id}?date=${date}`)}><Play size={12} />{doneSteps ? `${doneSteps}/${h.steps.length}` : 'Start'}</button>
-        : <button type="button" className="chip" aria-expanded={show} onClick={() => setShow(!show)}>{doneSteps}/{h.steps.length} steps</button>)}
+        ? <button type="button" className="chip" data-tip={doneSteps ? 'Carry on with its steps' : 'Open its steps with timers'} onClick={() => go(`/workout/${h.id}?date=${date}`)}><Play size={12} />{doneSteps ? `${doneSteps}/${h.steps.length}` : 'Start'}</button>
+        : <button type="button" className="chip" data-tip={show ? 'Hide the steps' : 'Show the steps to tick off'} aria-expanded={show} onClick={() => setShow(!show)}>{doneSteps}/{h.steps.length} steps</button>)}
       {!compact && <Menu label={`${h.title} options`} items={[
         { text: 'Skip, that was the plan', run: () => mark('skipped'), on: status === 'skipped' },
         { text: 'Did not do it', run: () => mark('missed'), on: status === 'missed' },
@@ -98,7 +98,7 @@ export function TaskRow({ t, where, extra }: { t: Task; where?: boolean; extra?:
   return (
     <div className={`row task ${status}`} data-task={t.title}>
       <Tick status={done ? 'completed' : 'open'} size={22} color={colorOf(ix, t.id)} label={t.title} onClick={() => setTask(t.id, done ? 'todo' : 'done')} />
-      <button type="button" className="grow plain" onClick={() => open(t.id)}>
+      <button type="button" className="grow plain" data-tip="Open details" onClick={() => open(t.id)}>
         <b>{t.priority > 0 && <Flag size={13} className={'p' + t.priority} aria-label={`Priority ${t.priority}`} />}{t.title}</b>
         {bits.length > 0 && <small className={late ? 'late' : ''}>{bits.join(' · ')}</small>}
       </button>
@@ -117,7 +117,7 @@ export function TaskRow({ t, where, extra }: { t: Task; where?: boolean; extra?:
 export function TaskAdd({ parent, status, today, autoFocus, placeholder = 'Add a task' }: { parent?: string | null; status?: string; today?: boolean; autoFocus?: boolean; placeholder?: string }) {
   const s = useS()
   const [v, setV] = useState('')
-  const c = capture(v, s.today)
+  const c = capture(v, ...nowIn(s.tz))
   const spot = c.within ? containers(index(s.objects)).find(({ o }) => o.title.toLowerCase().startsWith(c.within!)) : undefined
   const hints = [c.due_on && relDay(c.due_on, s.today) + (c.due_time ? ' ' + clock(c.due_time) : ''), c.priority && `priority ${c.priority}`, c.estimate_minutes && dur(c.estimate_minutes), c.within && (spot ? `in ${spot.o.title}` : `nothing called ${c.within}`)].filter(Boolean)
   const add = async () => {
@@ -148,12 +148,12 @@ export function entryName(s: State, e: { object_id: string | null; category_id: 
 export function TimerPill() {
   const s = useS()
   const now = useNow(1000)
-  if (!s.timer) return <button type="button" className="timer idle" onClick={() => setQ({ timer: '1' })}><Timer size={15} /><span>Start timer</span></button>
+  if (!s.timer) return <button type="button" className="timer idle" data-tip="Time what you are doing (T)" onClick={() => setQ({ timer: '1' })}><Timer size={15} /><span>Start timer</span></button>
   const sec = Math.floor(entryMinutes(s.timer, now) * 60)
   const t = `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`
   return (
     <span className="timer on">
-      <button type="button" className="plain" onClick={() => setQ({ timer: '1' })} title={entryName(s, s.timer)}><i />{entryName(s, s.timer)} <b>{t}</b></button>
+      <button type="button" className="plain" onClick={() => setQ({ timer: '1' })} data-tip={`${entryName(s, s.timer)}. Press to change it.`}><i />{entryName(s, s.timer)} <b>{t}</b></button>
       <Icon label="Stop timer" onClick={stopTimer}><Square size={13} fill="currentColor" /></Icon>
     </span>
   )
@@ -164,8 +164,8 @@ export const Crumbs = ({ id, last }: { id: string | null; last?: ReactNode }) =>
   const path = pathOf(index(s.objects), id)
   return (
     <nav className="crumbs" aria-label="Where you are">
-      <button type="button" onClick={() => go('/map')} aria-current={!id && !last ? 'page' : undefined}>Map</button>
-      {path.map((o) => <span key={o.id}><i>/</i><button type="button" onClick={() => go('/map/' + o.id)} aria-current={o.id === id && !last ? 'page' : undefined}>{o.title}</button></span>)}
+      <button type="button" data-tip="Go to the top of the map" onClick={() => go('/map')} aria-current={!id && !last ? 'page' : undefined}>Map</button>
+      {path.map((o) => <span key={o.id}><i>/</i><button type="button" data-tip={`Go to ${o.title}`} onClick={() => go('/map/' + o.id)} aria-current={o.id === id && !last ? 'page' : undefined}>{o.title}</button></span>)}
       {last && <span><i>/</i><b>{last}</b></span>}
     </nav>
   )

@@ -418,6 +418,48 @@ func (s *Service) CreateTask(ctx context.Context, in TaskInput, p Placement) (st
 	return s.st.CreateTask(ctx, p.object(title), f)
 }
 
+// CaptureTask adds a task from a line typed the way a person would say it:
+// "call the bank tomorrow 2pm #work". A place that does not exist stays in the
+// title, so nothing typed is lost.
+func (s *Service) CaptureTask(ctx context.Context, line, notes string) (store.Task, error) {
+	now := s.Now().In(s.Zone(ctx))
+	c := domain.Capture(line, now.Format(domain.DateLayout), now.Format("15:04"))
+	in := TaskInput{Title: &c.Title, Notes: &notes}
+	set := func(to **string, v string) {
+		if v != "" {
+			*to = &v
+		}
+	}
+	set(&in.DueOn, c.DueOn)
+	set(&in.DueTime, c.DueTime)
+	set(&in.FocusOn, c.FocusOn)
+	if c.Priority > 0 {
+		in.Priority = &c.Priority
+	}
+	if c.EstimateMinutes > 0 {
+		in.EstimateMinutes = &c.EstimateMinutes
+	}
+	p := Placement{}
+	if c.Within != "" {
+		objs, err := s.st.ListObjects(ctx)
+		if err != nil {
+			return store.Task{}, err
+		}
+		i := slices.IndexFunc(objs, func(o store.Object) bool {
+			return (o.Type == "area" || o.Type == "project") && strings.HasPrefix(strings.ToLower(o.Title), c.Within)
+		})
+		if i >= 0 {
+			p.ParentID = &objs[i].ID
+		} else {
+			c.Title += " #" + strings.ReplaceAll(c.Within, " ", "_")
+		}
+	}
+	if c.Title == "" { // only a date was typed; the words are the title after all
+		c.Title = line
+	}
+	return s.CreateTask(ctx, in, p)
+}
+
 // UpdateTask changes a task.
 func (s *Service) UpdateTask(ctx context.Context, id string, in TaskInput) (store.Task, error) {
 	f, err := in.fields()

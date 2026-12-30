@@ -71,6 +71,8 @@ type day struct {
 	away  int           // whole days since the owner last touched anything
 }
 
+const spoken = domain.SpokenClock
+
 func (d day) hm() string { return d.local.Format("15:04") }
 
 // quiet reports whether this is no time to volunteer anything.
@@ -241,9 +243,9 @@ func (c *Coach) eventReminders(ctx context.Context, d *day) error {
 func clock(at time.Time, d *day) string {
 	l := at.In(d.loc)
 	if l.Format(domain.DateLayout) != d.local.Format(domain.DateLayout) {
-		return l.Format("Mon 15:04")
+		return l.Format("Mon " + spoken)
 	}
-	return l.Format("15:04")
+	return l.Format(spoken)
 }
 
 func (c *Coach) morning(ctx context.Context, d *day) error {
@@ -266,7 +268,7 @@ func (c *Coach) plan(ctx context.Context, d *day) (string, error) {
 	}
 	for _, e := range evs {
 		at, _ := domain.ParseTime(e.StartsAt)
-		when := at.In(d.loc).Format("15:04")
+		when := at.In(d.loc).Format(spoken)
 		if e.AllDay {
 			when = "all day"
 		}

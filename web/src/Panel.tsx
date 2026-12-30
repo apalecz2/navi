@@ -1,8 +1,9 @@
 import { Archive, ArrowUpRight, CalendarPlus, Play, Plus, X } from 'lucide-react'
-import { lazy, Suspense, useState } from 'react'
+import { Suspense, useState } from 'react'
 import { HabitExtras, readWhen, StepsEditor, WhenPicker, writeWhen } from './forms'
 import { addDays, clock, containers, dur, entryMinutes, index, isContainer, monthDay, pathOf, plural, relDay, wall, within } from './lib'
 import { openObject, startTimer, TaskAdd, TypeIcon, typeName } from './parts'
+import { part } from './load'
 import { go, open, setQ, useLoc } from './router'
 import { act, toast, useQuery, useRange, useS } from './store'
 import type { Goal, Habit, HistoryRow, Link, Obj, Step, Task, Tracker, TrackerLog } from './types'
@@ -11,7 +12,7 @@ import { Heatmap } from './views/Habits'
 import { GoalBar, GoalHistory } from './views/Work'
 import { Line, Progress } from './views/Workout'
 
-const NoteEditor = lazy(() => import('./Note'))
+const NoteEditor = part(() => import('./Note'))
 const patch = (o: Obj, f: object) => act('PATCH', '/objects', { [o.id]: f })
 
 export async function archive(o: Obj) {
@@ -48,14 +49,14 @@ export function Panel() {
         {O.type === 'tracker' && s.trackers.filter((t) => t.id === O.id).map((t) => <TrackerDetail key={t.id} t={t} />)}
         {O.type === 'note' && <Suspense fallback={<div className="skeleton" />}><NoteEditor id={O.id} /></Suspense>}
         {isContainer(O.type) && <>
-          <div className="acts"><Button kind="main" onClick={() => go('/map/' + O.id)}>Open on the map</Button><Button onClick={() => go('/board?scope=' + O.id)}>Board</Button></div>
+          <div className="acts"><Button tip="Go inside it" kind="main" onClick={() => go('/map/' + O.id)}>Open on the map</Button><Button tip="See its tasks as a board" onClick={() => go('/board?scope=' + O.id)}>Board</Button></div>
           <p className="dim">{plural(inside.size - 1, 'thing')} inside.</p>
           <h3>Add a task here</h3><TaskAdd parent={O.id} /></>}
         {O.type === 'view' && <ViewDetail o={O} />}
         {!journal && <Place o={O} />}
         <Links o={O} />
         <History id={O.id} />
-        {!journal && <Button kind="danger" small onClick={async () => { if (await archive(O)) close() }}><Archive size={14} />Archive</Button>}
+        {!journal && <Button tip="Put it away. You can undo this." kind="danger" small onClick={async () => { if (await archive(O)) close() }}><Archive size={14} />Archive</Button>}
       </div>
     </aside>
   )
@@ -87,7 +88,7 @@ function Links({ o }: { o: Obj }) {
       {adding && <div className="linkadd"><select aria-label="Relation" value={rel} onChange={(e) => setRel(e.target.value as any)}>{Object.entries(said).map(([k, [a]]) => <option key={k} value={k}>{a}</option>)}</select><input autoFocus aria-label="Link to" placeholder="Find something" value={q} onChange={(e) => setQ_(e.target.value)} />
         {hits.map((h) => <button key={h.id} type="button" className="hit" onClick={async () => { if (await act('POST', '/links', { from_id: o.id, to_id: h.id, relation: rel })) { setAdding(false); setQ_('') } }}><TypeIcon type={h.type} />{h.title}<small>{pathOf(ix, h.parent_id).map((p) => p.title).join(' / ')}</small></button>)}</div>}
       {links.map((l) => { const out = l.from_id === o.id; const other = ix.by.get(out ? l.to_id : l.from_id); return other && (
-        <p key={l.id} className="linkrow"><small>{said[l.relation]?.[out ? 0 : 1] ?? l.relation}</small><button type="button" className="plain" onClick={() => openObject(other)}><TypeIcon type={other.type} />{other.title}</button><Icon label={`Remove the link to ${other.title}`} onClick={() => act('DELETE', `/links/${l.id}`)}><X size={13} /></Icon></p>) })}
+        <p key={l.id} className="linkrow"><small>{said[l.relation]?.[out ? 0 : 1] ?? l.relation}</small><button type="button" className="plain" data-tip="Open details" onClick={() => openObject(other)}><TypeIcon type={other.type} />{other.title}</button><Icon label={`Remove the link to ${other.title}`} onClick={() => act('DELETE', `/links/${l.id}`)}><X size={13} /></Icon></p>) })}
       {!links.length && !adding && <p className="dim">Not linked to anything.</p>}
     </section>
   )
@@ -122,13 +123,13 @@ function HabitDetail({ h }: { h: Habit }) {
   const pause = (days: number) => act('POST', `/habits/${h.id}/pause`, { until: new Date(Date.now() + days * 864e5).toISOString() }, { done: `Paused for ${plural(days, 'day')}. Those days will not count as missed.` })
   return <>
     <div className="stats"><div><small>In a row</small><b>{plural(h.stats.streak, h.stats.streak_unit || 'day')}</b></div><div><small>Best</small><b>{h.stats.best}</b></div><div><small>Last 30 days</small><b>{Math.round(h.stats.rate30 * 100)}%</b></div><div><small>All time</small><b>{h.stats.total}</b></div></div>
-    <div className="acts">{h.steps.some((x) => x.kind !== 'check') && <Button kind="main" onClick={() => go('/workout/' + h.id)}><Play size={14} />Start</Button>}<Button onClick={() => startTimer({ object_id: h.id })}>Start timer</Button></div>
+    <div className="acts">{h.steps.some((x) => x.kind !== 'check') && <Button tip="Open its steps with timers" kind="main" onClick={() => go('/workout/' + h.id)}><Play size={14} />Start</Button>}<Button tip="Time how long you spend on it" onClick={() => startTimer({ object_id: h.id })}>Start timer</Button></div>
     <section><h3>Last 26 weeks</h3><Heatmap scope={null} habit={h.id} weeks={26} /></section>
-    <section><h3>When</h3><WhenPicker w={w} set={setW} text={h.schedule_text} />{newWhen && <Button kind="main" small onClick={() => save({ schedule: writeWhen(w) })}>Save schedule</Button>}<Toggle label="Remind me" on={h.notify} set={(notify) => save({ notify })} />
+    <section><h3>When</h3><WhenPicker w={w} set={setW} text={h.schedule_text} />{newWhen && <Button tip="Use this schedule from now on" kind="main" small onClick={() => save({ schedule: writeWhen(w) })}>Save schedule</Button>}<Toggle label="Remind me" on={h.notify} set={(notify) => save({ notify })} />
       {until ? <p className="note">Paused until {relDay(until, s.today)}. <button className="link" onClick={() => act('POST', `/habits/${h.id}/pause`, {})}>Resume</button></p> : <p className="dim">Pause for <button className="link" onClick={() => pause(1)}>a day</button>, <button className="link" onClick={() => pause(7)}>a week</button> or <button className="link" onClick={() => pause(28)}>four weeks</button>.</p>}</section>
-    <section><h3>Steps</h3><StepsEditor steps={steps} set={setSteps} units={s.settings.units} />{newSteps && <Button kind="main" small onClick={async () => { const keep = steps.filter((x) => x.title.trim()); if (await save({ steps: keep })) setSteps(keep) }}>Save steps</Button>}</section>
+    <section><h3>Steps</h3><StepsEditor steps={steps} set={setSteps} units={s.settings.units} />{newSteps && <Button tip="Keep these steps" kind="main" small onClick={async () => { const keep = steps.filter((x) => x.title.trim()); if (await save({ steps: keep })) setSteps(keep) }}>Save steps</Button>}</section>
     {h.steps.filter((x) => x.kind !== 'check').map((x) => <Progress key={x.id} title={x.title} />)}
-    <section><h3>Making it stick</h3><HabitExtras a={attrs} set={setAttrs} />{newAttrs && <Button kind="main" small onClick={() => save({ attrs })}>Save</Button>}</section>
+    <section><h3>Making it stick</h3><HabitExtras a={attrs} set={setAttrs} />{newAttrs && <Button tip="Keep these settings" kind="main" small onClick={() => save({ attrs })}>Save</Button>}</section>
     <Field label="Notes"><Edit area value={h.notes} save={(notes) => save({ notes })} /></Field>
   </>
 }
@@ -145,7 +146,7 @@ function TaskDetail({ t }: { t: Task }) {
     <Field label="Priority" row><select value={t.priority} onChange={(e) => save({ priority: +e.target.value })}><option value={0}>None</option><option value={1}>Low</option><option value={2}>Medium</option><option value={3}>High</option></select></Field>
     <Field label="Estimate" row><span className="inline"><Edit type="number" min={0} aria-label="Estimate in minutes" value={String(t.estimate_minutes ?? '')} save={(v) => save({ estimate_minutes: +v || 0 })} /> min{spent > 0 && <small>{dur(spent)} spent</small>}</span></Field>
     <Toggle label="Do today" on={t.focus_on === s.today} set={(v) => save({ focus_on: v ? s.today : '' })} />
-    <div className="acts"><Button onClick={() => startTimer({ object_id: t.id })}>Start timer</Button><Button onClick={() => setQ({ ev: 'new', task: t.id })}><CalendarPlus size={15} />Set time aside</Button></div>
+    <div className="acts"><Button tip="Time how long you spend on it" onClick={() => startTimer({ object_id: t.id })}>Start timer</Button><Button tip="Book time for it in the calendar" onClick={() => setQ({ ev: 'new', task: t.id })}><CalendarPlus size={15} />Set time aside</Button></div>
     <Field label="Notes"><Edit area value={t.notes} save={(notes) => save({ notes })} placeholder="Details, links, next step" /></Field>
   </>
 }
@@ -174,7 +175,7 @@ function TrackerDetail({ t }: { t: Tracker }) {
   const [v, setV] = useState('')
   const save = (b: Partial<Tracker>) => act('PUT', `/trackers/${t.id}`, { unit: t.unit, target: t.target, direction: t.direction, ...b })
   return <>
-    <form className="inline" onSubmit={async (e) => { e.preventDefault(); if (v !== '' && (await act('POST', `/trackers/${t.id}/log`, { date, value: +v.replace(',', '.'), note: '' }))) setV('') }}><input type="date" aria-label="Day" max={s.today} value={date} onChange={(e) => setDate(e.target.value)} /><input inputMode="decimal" aria-label="Value" value={v} placeholder={t.unit || 'Value'} onChange={(e) => setV(e.target.value)} /><Button kind="main" type="submit">Log</Button></form>
+    <form className="inline" onSubmit={async (e) => { e.preventDefault(); if (v !== '' && (await act('POST', `/trackers/${t.id}/log`, { date, value: +v.replace(',', '.'), note: '' }))) setV('') }}><input type="date" aria-label="Day" max={s.today} value={date} onChange={(e) => setDate(e.target.value)} /><input inputMode="decimal" aria-label="Value" value={v} placeholder={t.unit || 'Value'} onChange={(e) => setV(e.target.value)} /><Button tip="Record this number" kind="main" type="submit">Log</Button></form>
     {logs.length > 1 ? <Line label="Last year" unit={t.unit} pts={logs.map((l) => ({ d: l.on_date, v: l.value }))} target={t.target} /> : <p className="dim">Two entries make a chart.</p>}
     <div className="three"><Field label="Unit"><Edit value={t.unit} save={(unit) => save({ unit })} /></Field><Field label="Target"><Edit type="number" step="any" value={String(t.target ?? '')} save={(x) => save({ target: x === '' ? null : +x })} /></Field><Field label="Better is"><select value={t.direction} onChange={(e) => save({ direction: e.target.value as any })}><option value="up">Higher</option><option value="down">Lower</option></select></Field></div>
     {logs.length > 0 && <details><summary>Every entry</summary>{[...logs].reverse().map((l) => <p key={l.on_date} className="hist">{l.value} {t.unit}<small>{monthDay(l.on_date)} <button className="link" onClick={() => act('POST', `/trackers/${t.id}/log`, { date: l.on_date, value: null, note: '' })}>Remove</button></small></p>)}</details>}

@@ -267,7 +267,7 @@ func (c *Coach) taskButton(ctx context.Context, id, what string) (transport.Repl
 	case "1h":
 		at := c.ws.Now().In(loc).Add(time.Hour)
 		on, hm := at.Format(domain.DateLayout), at.Format("15:04")
-		in.DueOn, in.DueTime, toast = &on, &hm, "Again at "+hm
+		in.DueOn, in.DueTime, toast = &on, &hm, "Again at "+at.Format(spoken)
 	case "today":
 		in.FocusOn, toast = &today, "On today's list"
 	case "tmrw":
@@ -277,6 +277,9 @@ func (c *Coach) taskButton(ctx context.Context, id, what string) (transport.Repl
 		if t.DueTime != nil {
 			in.DueOn = &on
 		}
+	case "nodate":
+		none := ""
+		in.DueOn, in.FocusOn, toast = &none, &none, "In your Inbox with no date"
 	case "journal":
 		if _, err := c.ws.AppendJournal(ctx, today, t.Title); err != nil {
 			return bad, err
@@ -293,7 +296,7 @@ func (c *Coach) taskButton(ctx context.Context, id, what string) (transport.Repl
 	return transport.Reply{Toast: toast, Body: t.Title + "\n\n" + toast + "."}, nil
 }
 
-const help = `Send anything and it lands in your Inbox as a task.
+const help = `Send anything and it lands in your Inbox as a task. Say when and I will remind you: call the bank tomorrow 2pm
 
 /today  tick off the day
 /plan  what today holds
@@ -424,15 +427,48 @@ func (c *Coach) text(ctx context.Context, text string) (transport.Outbound, erro
 	}
 	first, notes, _ := strings.Cut(text, "\n")
 	notes = strings.TrimSpace(notes)
-	t, err := c.ws.CreateTask(ctx, workspace.TaskInput{Title: &first, Notes: &notes}, workspace.Placement{})
+	t, err := c.ws.CaptureTask(ctx, first, notes)
 	if err != nil {
 		return transport.Outbound{}, err
 	}
 	b := func(label, what string) transport.Button {
 		return transport.Button{Label: label, Data: "w1:c:" + t.ID + ":" + what}
 	}
-	return transport.Outbound{Body: "In your Inbox: " + t.Title, Buttons: [][]transport.Button{
-		{b("Today", "today"), b("Tomorrow", "tmrw"), b("Journal", "journal"), b("Remove", "del")}}}, nil
+	place := "your Inbox"
+	if o, err := c.st.GetObject(ctx, t.ID); err == nil && o.ParentID != nil {
+		if in, err := c.st.GetObject(ctx, *o.ParentID); err == nil && in.Title != "Inbox" {
+			place = in.Title
+		}
+	}
+	body := "In " + place + ": " + t.Title
+	if t.DueOn == nil {
+		return transport.Outbound{Body: body, Buttons: [][]transport.Button{
+			{b("Today", "today"), b("Tomorrow", "tmrw"), b("Journal", "journal"), b("Remove", "del")}}}, nil
+	}
+	return transport.Outbound{Body: body + "\n" + c.when(ctx, t), Buttons: [][]transport.Button{{b("No date", "nodate"), b("Remove", "del")}}}, nil
+}
+
+// when says what a task's date means: "Due tomorrow." or "I will remind you
+// tomorrow at 2:00pm."
+func (c *Coach) when(ctx context.Context, t store.Task) string {
+	loc := c.ws.Zone(ctx)
+	now := c.ws.Now().In(loc)
+	today, _ := time.ParseInLocation(domain.DateLayout, now.Format(domain.DateLayout), loc)
+	on, err := time.ParseInLocation(domain.DateLayout, *t.DueOn, loc)
+	if err != nil {
+		return ""
+	}
+	day := on.Format("Mon, Jan 2")
+	switch int(on.Sub(today).Round(24*time.Hour).Hours() / 24) {
+	case 0:
+		day = "today"
+	case 1:
+		day = "tomorrow"
+	}
+	if t.DueTime == nil {
+		return "Due " + day + "."
+	}
+	return "I will remind you " + day + " at " + domain.Spoken(*t.DueTime) + "."
 }
 
 func (c *Coach) startTimer(ctx context.Context, what string) (transport.Outbound, error) {
